@@ -117,14 +117,14 @@ export function ChessBoard({
   };
 
   const tryMove = (from: Square, to: Square) => {
-    if (snapshot.mode === 'standard') {
-      const piece = pieceAt(snapshot.board, from);
-      const destRank = Number(to[1]);
-      const promotionRank = piece?.color === 'w' ? 8 : 1;
-      if (piece?.type === 'p' && destRank === promotionRank) {
-        setPromotion({ from, to, color: piece.color });
-        return;
-      }
+    // Pawn promotion is available in both Standard Chess and Free Movement.
+    // In Free Movement the pawn can reach the final rank from any square.
+    const piece = pieceAt(snapshot.board, from);
+    const destRank = Number(to[1]);
+    const promotionRank = piece?.color === 'w' ? 8 : 1;
+    if (piece?.type === 'p' && destRank === promotionRank) {
+      setPromotion({ from, to, color: piece.color });
+      return;
     }
     onMove(from, to);
     setSelected(null);
