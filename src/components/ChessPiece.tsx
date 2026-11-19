@@ -321,6 +321,45 @@ function King({ colors, body, base, head, outline }: PieceInternals) {
   );
 }
 
+
+function ClassicStauntonPiece({ type, color, className = '', title }: ChessPieceProps) {
+  const fill = color === 'w' ? '#fffdf7' : '#080808';
+  const stroke = color === 'w' ? '#111111' : '#000000';
+  const common = { fill, stroke, strokeWidth: 3.2, strokeLinejoin: 'round' as const, strokeLinecap: 'round' as const };
+
+  return (
+    <svg viewBox="0 0 100 100" className={className} role={title ? 'img' : undefined}
+      aria-hidden={title ? undefined : true} aria-label={title} preserveAspectRatio="xMidYMid meet">
+      {type === 'p' && <g {...common}>
+        <path d="M23 88h54l-5 6H28z"/><path d="M29 84c2-5 8-8 21-8s19 3 21 8l-3 5H32z"/>
+        <path d="M39 76c1-9 4-14 11-17 7 3 10 8 11 17z"/><circle cx="50" cy="42" r="15"/>
+      </g>}
+      {type === 'r' && <g {...common}>
+        <path d="M20 18h13v12h9V18h16v12h9V18h13v25H20z"/>
+        <path d="M26 43h48l-5 37H31z"/><path d="M25 80h50v8H25z"/><path d="M20 88h60v6H20z"/>
+      </g>}
+      {type === 'n' && <g {...common}>
+        <path d="M20 88h60l-5 7H25z"/><path d="M27 84c-3-13 2-22 13-29-4-8-1-19 8-29l-2-13 13 8 13 1 7 15-7 14c-3 7-8 12-10 19l4 14z"/>
+        <path d="M47 26l-5-11 14 7 7 11-12-3z"/><circle cx="63" cy="39" r="2.5" fill={color === 'w' ? '#111' : '#fff'} stroke="none"/>
+        <path d="M36 60c9-5 19-7 29-5" fill="none" stroke={stroke} strokeWidth="3"/>
+      </g>}
+      {type === 'b' && <g {...common}>
+        <path d="M22 88h56l-5 7H27z"/><path d="M31 82c2-9 8-15 13-20-8-9-8-21 0-32l6-13 6 13c8 11 8 23 0 32 5 5 11 11 13 20z"/>
+        <path d="M50 24l-8 24 8 8 8-8z" fill={color === 'w' ? '#e9e1d3' : '#242424'}/><circle cx="50" cy="13" r="4"/>
+      </g>}
+      {type === 'q' && <g {...common}>
+        <path d="M20 88h60l-5 7H25z"/><path d="M28 82l-6-39 15 12 13-29 13 29 15-12-6 39z"/>
+        <path d="M22 43l-4-12 10 5 7-15 6 17 9-20 9 20 6-17 7 15 10-5-4 12z"/>
+        <circle cx="18" cy="29" r="4"/><circle cx="35" cy="18" r="4"/><circle cx="50" cy="13" r="4"/><circle cx="65" cy="18" r="4"/><circle cx="82" cy="29" r="4"/>
+      </g>}
+      {type === 'k' && <g {...common}>
+        <path d="M20 88h60l-5 7H25z"/><path d="M29 82c2-14 7-22 15-29h12c8 7 13 15 15 29z"/>
+        <path d="M29 53h42l-4-25H33z"/><path d="M46 28V8h8v20M39 15h22v7H39z"/>
+      </g>}
+    </svg>
+  );
+}
+
 export function ChessPiece({
   type,
   color,
@@ -329,6 +368,10 @@ export function ChessPiece({
   title,
 }: ChessPieceProps) {
   const uid = useId().replace(/[^a-zA-Z0-9]/g, '');
+  if (theme.style === 'classic-staunton') {
+    return <ClassicStauntonPiece type={type} color={color} className={className} title={title} />;
+  }
+
   const colors = color === 'w' ? theme.white : theme.black;
   const body = `body-${uid}`;
   const base = `base-${uid}`;
