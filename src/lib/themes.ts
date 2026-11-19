@@ -94,7 +94,7 @@ export const BOARD_THEMES: Record<BoardThemeId, BoardTheme> = {
   },
 };
 
-export type PieceThemeId = 'ivory' | 'marble' | 'bronze' | 'obsidian' | 'sapphire' | 'rose-gold';
+export type PieceThemeId = 'ivory' | 'marble' | 'bronze' | 'obsidian' | 'sapphire' | 'rose-gold' | 'classic-staunton';
 
 export interface PieceColors {
   body: string;
@@ -111,6 +111,7 @@ export interface PieceTheme {
   name: string;
   white: PieceColors;
   black: PieceColors;
+  style?: 'classic-staunton';
 }
 
 export const PIECE_THEMES: Record<PieceThemeId, PieceTheme> = {
@@ -244,6 +245,19 @@ export const PIECE_THEMES: Record<PieceThemeId, PieceTheme> = {
       base: '#402b32',
       baseDark: '#10090d',
       outline: '#1c1015',
+    },
+  },
+  'classic-staunton': {
+    id: 'classic-staunton',
+    name: 'Classic Staunton',
+    style: 'classic-staunton',
+    white: {
+      body: '#fffdf7', bodyMid: '#f7f2e8', bodyDark: '#e5dccb',
+      highlight: '#ffffff', base: '#f7f2e8', baseDark: '#d8cfbf', outline: '#111111',
+    },
+    black: {
+      body: '#080808', bodyMid: '#111111', bodyDark: '#000000',
+      highlight: '#292929', base: '#090909', baseDark: '#000000', outline: '#000000',
     },
   },
 };
