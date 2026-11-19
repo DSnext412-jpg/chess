@@ -174,7 +174,14 @@ export class GameEngine {
       return { ok: false, error: 'There is no piece on that square.' };
     }
     if (this.mode === 'free') {
-      return this.applyFreeMove(fromIndex, toIndex, movingPiece, from, to);
+      return this.applyFreeMove(
+        fromIndex,
+        toIndex,
+        movingPiece,
+        from,
+        to,
+        promotion,
+      );
     }
     return this.applyStandardMove(
       from,
@@ -301,6 +308,7 @@ export class GameEngine {
     movingPiece: Piece,
     from: Square,
     to: Square,
+    promotion?: PromotionPiece,
   ): MoveOutcome {
     this.pushUndoState();
     const nextBoard = cloneBoard(this.board);
@@ -312,7 +320,15 @@ export class GameEngine {
       capture = true;
     }
 
-    nextBoard[toIndex] = movingPiece;
+    const promotionRank = movingPiece.color === 'w' ? 8 : 1;
+    const promotedType =
+      movingPiece.type === 'p' && Number(to[1]) === promotionRank
+        ? (promotion ?? 'q')
+        : movingPiece.type;
+    nextBoard[toIndex] =
+      promotedType === movingPiece.type
+        ? movingPiece
+        : { ...movingPiece, type: promotedType };
     nextBoard[fromIndex] = null;
     this.board = nextBoard;
     this.turn = opposite(this.turn);
