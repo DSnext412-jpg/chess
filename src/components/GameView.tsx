@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   Check,
   Copy,
+  Eye,
   Handshake,
   Link2,
   Loader2,
@@ -14,19 +15,24 @@ import {
   WifiOff,
 } from 'lucide-react';
 import type { Preferences } from '../hooks/usePreferences';
-import type { Color, GameResult, PieceType } from '../types/chess';
+import type { Color, GameResult, PieceType, Square } from '../types/chess';
 import { PIECE_VALUES } from '../types/chess';
 import { useSession } from '../hooks/useSession';
 import { useGameSounds } from '../hooks/useGameSounds';
+import { useLiveClock } from '../hooks/useLiveClock';
+import { useMoveReview } from '../hooks/useMoveReview';
 import { BOARD_THEMES, PIECE_THEMES } from '../lib/themes';
 import { copyText } from '../lib/clipboard';
-import { ChessBoard } from './ChessBoard';
+import { snapshotAtPly } from '../lib/review';
+import { MOVE_QUALITY_META } from '../lib/engine/quality';
+import { ChessBoard, type BoardArrow } from './ChessBoard';
 import { ChessPiece } from './ChessPiece';
 import { PlayerInfo } from './PlayerInfo';
 import { CapturedPieces } from './CapturedPieces';
 import { MoveHistory } from './MoveHistory';
 import { GameControls } from './GameControls';
 import { GameSettings } from './GameSettings';
+import { GameReview } from './GameReview';
 import { Dialog } from './ui/Dialog';
 import { Button } from './ui/Button';
 import { ConnectionBadge } from './ui/ConnectionBadge';
@@ -46,6 +52,7 @@ function resultCopy(
   myColor: Color,
   meName: string,
   opponentName: string,
+  spectator = false,
 ): { title: string; detail: string; won: boolean; draw: boolean } {
   if (!result.winner) {
     return {
@@ -64,6 +71,10 @@ function resultCopy(
   let detail = result.reason;
   if (result.type === 'checkmate') detail = `Checkmate by ${winnerName}.`;
   if (result.type === 'resignation') detail = `${loserName} resigned.`;
+  if (result.type === 'timeout') detail = `${loserName} ran out of time.`;
+  if (spectator) {
+    return { title: `${winnerName} wins`, detail, won: false, draw: false };
+  }
   return { title: won ? 'You win' : `${winnerName} wins`, detail, won, draw: false };
 }
 
@@ -73,18 +84,25 @@ export function GameView({
   toggleFlip,
 }: GameViewProps) {
   const { state, myColor, actions } = useSession();
-  const [copied, setCopied] = useState<'code' | 'link' | null>(null);
+  const [copied, setCopied] = useState<'code' | 'link' | 'watch' | null>(null);
   const [confirmLeave, setConfirmLeave] = useState(false);
+  const [reviewPly, setReviewPly] = useState<number | null>(null);
 
   useGameSounds(state.snapshot, preferences.sound);
+  const liveClock = useLiveClock(state.clock);
 
   const connected = state.status === 'connected';
   const gameOver = !!state.snapshot.result;
   const isHost = state.role === 'host';
+  const isSpectator = state.role === 'spectator';
   const meName = isHost ? state.hostName : state.guestName;
   const opponentName = isHost ? state.guestName : state.hostName;
-  const color = myColor ?? (isHost ? state.hostColor : state.guestColor);
+  const color = isSpectator
+    ? state.hostColor
+    : myColor ?? (isHost ? state.hostColor : state.guestColor);
   const opponentColor: Color = color === 'w' ? 'b' : 'w';
+  const bottomName = isSpectator ? state.hostName : meName;
+  const topName = isSpectator ? state.guestName : opponentName;
   const opponentOnline = connected;
   const myAdvantage =
     materialSum(state.snapshot.captured[opponentColor]) -
@@ -93,11 +111,80 @@ export function GameView({
   const boardTheme = BOARD_THEMES[preferences.boardTheme];
   const pieceTheme = PIECE_THEMES[preferences.pieceTheme];
   const pending = !!(state.incomingRequest || state.outgoingRequest);
-  const interactive = connected && !gameOver && !pending;
+  const interactive =
+    connected && !gameOver && !pending && reviewPly === null && !isSpectator;
 
-  const copy = async (kind: 'code' | 'link') => {
+  const reviewEnabled = gameOver && state.snapshot.mode === 'standard';
+  const review = useMoveReview(state.snapshot, reviewEnabled);
+  const totalPlies = state.snapshot.history.length;
+  const currentPly = reviewPly ?? totalPlies;
+  const displaySnapshot = useMemo(
+    () =>
+      reviewPly === null
+        ? state.snapshot
+        : snapshotAtPly(state.snapshot, reviewPly),
+    [reviewPly, state.snapshot],
+  );
+  const currentReview = review.reviews.get(currentPly + 1);
+  const reviewArrows = useMemo<BoardArrow[]>(() => {
+    if (reviewPly === null) return [];
+    if (!currentReview?.bestFrom || !currentReview.bestTo) return [];
+    return [
+      {
+        from: currentReview.bestFrom as Square,
+        to: currentReview.bestTo as Square,
+        color: MOVE_QUALITY_META[currentReview.quality].color,
+      },
+    ];
+  }, [currentReview, reviewPly]);
+
+  useEffect(() => {
+    setReviewPly(null);
+  }, [state.snapshot.seq]);
+
+  useEffect(() => {
+    if (!reviewEnabled) return;
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)
+      ) {
+        return;
+      }
+      if (event.key === 'ArrowLeft') {
+        event.preventDefault();
+        setReviewPly((ply) => Math.max(0, (ply ?? totalPlies) - 1));
+      } else if (event.key === 'ArrowRight') {
+        event.preventDefault();
+        setReviewPly((ply) => {
+          const next = Math.min(totalPlies, (ply ?? totalPlies) + 1);
+          return next >= totalPlies ? null : next;
+        });
+      } else if (event.key === 'Home') {
+        event.preventDefault();
+        setReviewPly(0);
+      } else if (event.key === 'End') {
+        event.preventDefault();
+        setReviewPly(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [reviewEnabled, totalPlies]);
+
+  const selectReviewPly = (ply: number) => {
+    if (ply >= totalPlies) setReviewPly(null);
+    else setReviewPly(Math.max(0, ply));
+  };
+
+  const copy = async (kind: 'code' | 'link' | 'watch') => {
     const value =
-      kind === 'code' ? state.roomCode ?? '' : actions.getInviteLink();
+      kind === 'code'
+        ? state.roomCode ?? ''
+        : kind === 'watch'
+          ? actions.getWatchLink()
+          : actions.getInviteLink();
     if (!value) return;
     const ok = await copyText(value);
     if (ok) {
@@ -166,7 +253,13 @@ export function GameView({
   })();
 
   const result = state.snapshot.result
-    ? resultCopy(state.snapshot.result, color, meName, opponentName)
+    ? resultCopy(
+        state.snapshot.result,
+        color,
+        bottomName,
+        topName,
+        isSpectator,
+      )
     : null;
 
   const outgoingLabel = (() => {
@@ -188,9 +281,53 @@ export function GameView({
 
   const sidebar = (
     <>
-      <CapturedPieces captured={state.snapshot.captured} pieceTheme={pieceTheme} />
-      <MoveHistory snapshot={state.snapshot} pieceTheme={pieceTheme} />
-      <GameControls toggleFlip={toggleFlip} />
+      <CapturedPieces captured={displaySnapshot.captured} pieceTheme={pieceTheme} />
+      <MoveHistory
+        snapshot={state.snapshot}
+        pieceTheme={pieceTheme}
+        selectedPly={reviewPly ?? undefined}
+        onSelectPly={selectReviewPly}
+        reviews={reviewEnabled ? review.reviews : undefined}
+        reviewAnalyzing={reviewEnabled ? review.analyzing : undefined}
+        reviewProgress={reviewEnabled ? review.progress : undefined}
+        reviewEnabled={reviewEnabled}
+      />
+      {reviewEnabled && (
+        <GameReview
+          reviews={review.reviews}
+          analyzing={review.analyzing}
+          progress={review.progress}
+          currentPly={currentPly}
+          totalPlies={totalPlies}
+          onSelectPly={setReviewPly}
+          onExit={() => setReviewPly(null)}
+        />
+      )}
+      {isSpectator ? (
+        <div className="card p-4">
+          <div className="flex items-center gap-2">
+            <Eye className="h-3.5 w-3.5 text-gold-300/70" />
+            <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-ivory-200/35">
+              Spectating
+            </p>
+          </div>
+          <p className="mt-2 text-[11px] leading-5 text-ivory-200/45">
+            You are watching this game live. The board is read-only; moves and
+            game requests stay with the two players.
+          </p>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="mt-3 w-full"
+            onClick={() => setConfirmLeave(true)}
+            icon={<LogOut className="h-3.5 w-3.5" />}
+          >
+            Stop watching
+          </Button>
+        </div>
+      ) : (
+        <GameControls toggleFlip={toggleFlip} />
+      )}
       <GameSettings
         preferences={preferences}
         update={update}
@@ -224,7 +361,7 @@ export function GameView({
                   Chess Session
                 </span>
                 <span className="mt-1 block text-[8px] font-bold uppercase tracking-[0.28em] text-gold-300/55">
-                  Live game
+                  {isSpectator ? 'Spectating' : 'Live game'}
                 </span>
               </span>
             </div>
@@ -263,34 +400,63 @@ export function GameView({
               <ConnectionBadge status={state.status} compact />
             </span>
 
-            <button
-              type="button"
-              onClick={() => void share()}
-              className="icon-btn"
-              title="Share invitation"
-              aria-label="Share invitation"
-            >
-              <Share2 className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => void copy('link')}
-              className="icon-btn hidden sm:inline-flex"
-              title="Copy invitation link"
-              aria-label="Copy invitation link"
-            >
-              {copied === 'link' ? (
-                <Check className="h-4 w-4 text-emerald-300" />
-              ) : (
-                <Link2 className="h-4 w-4" />
-              )}
-            </button>
+            {state.spectators > 0 && (
+              <span
+                className="hidden items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.035] px-2.5 py-1 text-[9px] font-bold uppercase tracking-[0.12em] text-ivory-200/45 sm:inline-flex"
+                title={`${state.spectators} ${
+                  state.spectators === 1 ? 'spectator' : 'spectators'
+                } watching`}
+              >
+                <Eye className="h-3 w-3" />
+                {state.spectators}
+              </span>
+            )}
+
+            {!isSpectator && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => void share()}
+                  className="icon-btn"
+                  title="Share invitation"
+                  aria-label="Share invitation"
+                >
+                  <Share2 className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void copy('link')}
+                  className="icon-btn hidden sm:inline-flex"
+                  title="Copy invitation link"
+                  aria-label="Copy invitation link"
+                >
+                  {copied === 'link' ? (
+                    <Check className="h-4 w-4 text-emerald-300" />
+                  ) : (
+                    <Link2 className="h-4 w-4" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void copy('watch')}
+                  className="icon-btn hidden sm:inline-flex"
+                  title="Copy spectator link"
+                  aria-label="Copy spectator link"
+                >
+                  {copied === 'watch' ? (
+                    <Check className="h-4 w-4 text-emerald-300" />
+                  ) : (
+                    <Eye className="h-4 w-4" />
+                  )}
+                </button>
+              </>
+            )}
             <button
               type="button"
               onClick={() => setConfirmLeave(true)}
               className="icon-btn text-red-200/70 hover:border-red-400/30 hover:text-red-200"
-              title="Leave the room"
-              aria-label="Leave the room"
+              title={isSpectator ? 'Stop watching' : 'Leave the room'}
+              aria-label={isSpectator ? 'Stop watching' : 'Leave the room'}
             >
               <LogOut className="h-4 w-4" />
             </button>
@@ -347,14 +513,22 @@ export function GameView({
               className="space-y-3"
             >
               <PlayerInfo
-                name={opponentName || 'Waiting for opponent'}
+                name={topName || 'Waiting for opponent'}
                 color={opponentColor}
                 isMe={false}
                 online={opponentOnline}
-                isTurn={state.snapshot.turn === opponentColor}
-                mode={state.snapshot.mode}
+                isTurn={displaySnapshot.turn === opponentColor}
+                mode={displaySnapshot.mode}
                 gameOver={gameOver}
                 advantage={Math.max(0, opponentAdvantage)}
+                clockMs={
+                  liveClock.configured
+                    ? opponentColor === 'w'
+                      ? liveClock.whiteMs
+                      : liveClock.blackMs
+                    : undefined
+                }
+                clockActive={state.clock?.running === opponentColor}
               />
 
               {result && (
@@ -362,7 +536,7 @@ export function GameView({
                   initial={{ opacity: 0, scale: 0.98 }}
                   animate={{ opacity: 1, scale: 1 }}
                   className={`relative overflow-hidden rounded-2xl border px-4 py-3 ${
-                    result.draw
+                    result.draw || isSpectator
                       ? 'border-white/[0.12] bg-white/[0.04]'
                       : result.won
                         ? 'border-gold-400/30 bg-gradient-to-r from-gold-400/[0.11] to-transparent'
@@ -373,7 +547,7 @@ export function GameView({
                     <div className="flex min-w-0 items-center gap-3">
                       <span
                         className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border ${
-                          result.draw
+                          result.draw || isSpectator
                             ? 'border-white/10 bg-white/[0.04] text-ivory-200/60'
                             : result.won
                               ? 'border-gold-400/25 bg-gold-400/[0.09] text-gold-200'
@@ -395,17 +569,19 @@ export function GameView({
                         </p>
                       </div>
                     </div>
-                    <div className="flex shrink-0 items-center gap-1.5">
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => actions.requestAction('new-game')}
-                        disabled={!connected || pending}
-                        icon={<RotateCcw className="h-3 w-3" />}
-                      >
-                        Rematch
-                      </Button>
-                    </div>
+                    {!isSpectator && (
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => actions.requestAction('new-game')}
+                          disabled={!connected || pending}
+                          icon={<RotateCcw className="h-3 w-3" />}
+                        >
+                          Rematch
+                        </Button>
+                      </div>
+                    )}
                   </div>
                 </motion.div>
               )}
@@ -419,7 +595,7 @@ export function GameView({
               )}
 
               <ChessBoard
-                snapshot={state.snapshot}
+                snapshot={displaySnapshot}
                 boardTheme={boardTheme}
                 pieceTheme={pieceTheme}
                 myColor={color}
@@ -427,31 +603,50 @@ export function GameView({
                 legalHints={preferences.legalHints}
                 interactive={interactive}
                 onMove={actions.move}
+                arrows={reviewEnabled ? reviewArrows : undefined}
               />
 
               <PlayerInfo
-                name={meName}
+                name={bottomName || 'Player'}
                 color={color}
-                isMe
+                isMe={!isSpectator}
                 online={state.phase === 'playing'}
-                isTurn={state.snapshot.turn === color}
-                mode={state.snapshot.mode}
+                isTurn={displaySnapshot.turn === color}
+                mode={displaySnapshot.mode}
                 gameOver={gameOver}
                 advantage={Math.max(0, myAdvantage)}
+                clockMs={
+                  liveClock.configured
+                    ? color === 'w'
+                      ? liveClock.whiteMs
+                      : liveClock.blackMs
+                    : undefined
+                }
+                clockActive={state.clock?.running === color}
               />
             </motion.div>
 
             <div className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-white/[0.05] bg-black/20 px-3.5 py-2">
               <div className="flex min-w-0 items-center gap-2 text-[10px] text-ivory-200/35">
-                <Swords className="h-3 w-3 shrink-0 text-gold-300/50" />
+                {isSpectator ? (
+                  <Eye className="h-3 w-3 shrink-0 text-gold-300/50" />
+                ) : (
+                  <Swords className="h-3 w-3 shrink-0 text-gold-300/50" />
+                )}
                 <span className="truncate">
-                  {state.snapshot.mode === 'free'
-                    ? 'Free movement — piece colors and turns are unrestricted.'
-                    : state.snapshot.check
-                      ? 'Check — your king is under attack.'
-                      : `Move ${Math.floor(state.snapshot.history.length / 2) + 1} · ${
-                          state.snapshot.turn === 'w' ? 'White' : 'Black'
-                        } to move`}
+                  {reviewPly !== null
+                    ? `Reviewing move ${currentPly} of ${totalPlies} — use ← → to step through the game.`
+                    : isSpectator
+                      ? gameOver
+                        ? 'Spectating — the game has finished.'
+                        : 'Spectating live — the board is read-only.'
+                      : displaySnapshot.mode === 'free'
+                        ? 'Free movement — piece colors and turns are unrestricted.'
+                        : displaySnapshot.check
+                          ? 'Check — your king is under attack.'
+                          : `Move ${Math.floor(displaySnapshot.history.length / 2) + 1} · ${
+                              displaySnapshot.turn === 'w' ? 'White' : 'Black'
+                            } to move`}
                 </span>
               </div>
               <button
@@ -497,12 +692,16 @@ export function GameView({
       <Dialog
         open={confirmLeave}
         onClose={() => setConfirmLeave(false)}
-        title="Leave the session?"
-        description="The temporary room closes for both players. The board and move history are not saved."
+        title={isSpectator ? 'Stop watching?' : 'Leave the session?'}
+        description={
+          isSpectator
+            ? 'You will disconnect from this room. The players are not affected and can keep playing.'
+            : 'The temporary room closes for both players. A finished game is kept in your local archive; an unfinished one is not saved.'
+        }
         footer={
           <>
             <Button variant="ghost" onClick={() => setConfirmLeave(false)}>
-              Stay
+              {isSpectator ? 'Keep watching' : 'Stay'}
             </Button>
             <Button
               variant="danger"
@@ -512,7 +711,7 @@ export function GameView({
               }}
               icon={<LogOut className="h-4 w-4" />}
             >
-              End session
+              {isSpectator ? 'Stop watching' : 'End session'}
             </Button>
           </>
         }

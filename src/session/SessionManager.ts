@@ -9,14 +9,21 @@ import {
   normalizeRoomCode,
   peerIdForRoom,
   sanitizeName,
+  watchLink,
 } from '../lib/id';
 import { parseClientMessage, parseHostMessage } from '../lib/protocol';
+import {
+  createClockState,
+  normalizeReceivedClock,
+} from '../lib/clock';
 import type {
+  ClockState,
   Color,
   GameSnapshot,
   MovementMode,
   SessionMeta,
   Square,
+  TimeControl,
 } from '../types/chess';
 import type {
   ClientMessage,
@@ -45,7 +52,7 @@ export interface SessionNotice {
 
 export interface SessionState {
   phase: SessionPhase;
-  role: 'host' | 'guest' | null;
+  role: 'host' | 'guest' | 'spectator' | null;
   roomCode: string | null;
   status: ConnectionStatus;
   error: string | null;
@@ -54,7 +61,11 @@ export interface SessionState {
   hostColor: Color;
   guestColor: Color;
   snapshot: GameSnapshot;
+  timeControl: TimeControl | null;
+  clock: ClockState | null;
   guestPresent: boolean;
+  /** Number of connected spectators. */
+  spectators: number;
   incomingRequest: IncomingRequest | null;
   outgoingRequest: OutgoingRequest | null;
   endedReason: string | null;
@@ -96,6 +107,7 @@ const NOTICE_TIMEOUT = 4_500;
 const ROOM_DISCONNECT_GRACE_MS = 10 * 60 * 1_000;
 const GUEST_TOKEN_PREFIX = 'chess-session:guest-token:';
 const MAX_RECONNECT_ATTEMPTS = 5;
+const MAX_SPECTATORS = 20;
 const RECONNECT_DELAYS = [1200, 2200, 3500, 5000, 7000];
 
 function initialSnapshot(): GameSnapshot {
@@ -133,16 +145,30 @@ export class SessionManager {
   private engine = new GameEngine('standard');
   private listeners = new Set<() => void>();
 
-  private role: 'host' | 'guest' | null = null;
+  private role: 'host' | 'guest' | 'spectator' | null = null;
   private peer: Peer | null = null;
   private conn: DataConnection | null = null;
   private pendingConn: DataConnection | null = null;
+  private spectators = new Map<
+    DataConnection,
+    { name: string; token: string }
+  >();
   private guestToken: string | null = null;
   private myToken = createToken();
 
-  private lastHost: { name: string; mode: MovementMode } | null = null;
+  private lastHost: {
+    name: string;
+    mode: MovementMode;
+    timeControl: TimeControl | null;
+  } | null = null;
   private lastJoin: { code: string; name: string } | null = null;
+  private lastJoinSpectator = false;
   private hostAttempts = 0;
+
+  private timeControl: TimeControl | null = null;
+  private clock: ClockState | null = null;
+  private clockTickTimer: ReturnType<typeof setInterval> | null = null;
+  private lastClockBroadcast = 0;
 
   private closed = true;
   private connectionEpoch = 0;
@@ -172,7 +198,10 @@ export class SessionManager {
       hostColor: 'w',
       guestColor: 'b',
       snapshot: initialSnapshot(),
+      timeControl: null,
+      clock: null,
       guestPresent: false,
+      spectators: 0,
       incomingRequest: null,
       outgoingRequest: null,
       endedReason: null,
@@ -191,7 +220,7 @@ export class SessionManager {
   getState = (): SessionState => this.state;
 
   getMyColor(): Color | null {
-    if (!this.state.role) return null;
+    if (!this.state.role || this.state.role === 'spectator') return null;
     return this.state.role === 'host'
       ? this.state.hostColor
       : this.state.guestColor;
@@ -225,6 +254,8 @@ export class SessionManager {
       guestName: this.state.guestName,
       hostColor: this.state.hostColor,
       guestColor: this.state.guestColor,
+      timeControl: this.timeControl,
+      spectators: this.spectators.size,
     };
   }
 
@@ -245,6 +276,7 @@ export class SessionManager {
     this.incomingTimer = null;
     this.reconnectTimer = null;
     this.roomExpiryTimer = null;
+    this.stopClockTicker();
   }
 
   private clearRoomExpiry(): void {
@@ -263,6 +295,133 @@ export class SessionManager {
         false,
       );
     }, ROOM_DISCONNECT_GRACE_MS);
+  }
+
+  private stopClockTicker(): void {
+    if (this.clockTickTimer) {
+      clearInterval(this.clockTickTimer);
+      this.clockTickTimer = null;
+    }
+  }
+
+  private ensureClockTicker(): void {
+    if (this.clockTickTimer) return;
+    this.clockTickTimer = setInterval(() => this.tickClock(), 250);
+  }
+
+  private resumeClock(): void {
+    if (!this.clock) return;
+    if (this.engine.getResult()) {
+      this.clock = { ...this.clock, running: null, updatedAt: Date.now() };
+      return;
+    }
+    this.clock = {
+      ...this.clock,
+      running: this.engine.getTurn(),
+      updatedAt: Date.now(),
+    };
+    this.ensureClockTicker();
+    this.broadcastClock();
+  }
+
+  private pauseClock(): void {
+    if (!this.clock) return;
+    this.clock = { ...this.clock, running: null, updatedAt: Date.now() };
+    this.broadcastClock();
+  }
+
+  private resetClock(): void {
+    this.clock = createClockState(this.timeControl);
+    if (this.clock && !this.engine.getResult()) {
+      this.clock = {
+        ...this.clock,
+        running: this.engine.getTurn(),
+        updatedAt: Date.now(),
+      };
+      this.ensureClockTicker();
+    }
+    this.broadcastClock();
+  }
+
+  private registerMoveClock(mover: Color): void {
+    if (!this.clock) return;
+    const increment = this.timeControl?.incrementMs ?? 0;
+    const next: ClockState = { ...this.clock, updatedAt: Date.now() };
+    if (mover === 'w') next.whiteMs += increment;
+    else next.blackMs += increment;
+    if (this.engine.getResult()) {
+      next.running = null;
+      this.stopClockTicker();
+    } else {
+      next.running = this.engine.getTurn();
+      this.ensureClockTicker();
+    }
+    this.clock = next;
+    this.broadcastClock();
+  }
+
+  private tickClock(): void {
+    const clock = this.clock;
+    if (!clock || !clock.running) return;
+    if (this.engine.getResult()) {
+      this.stopClockTicker();
+      return;
+    }
+    const now = Date.now();
+    const elapsed = Math.max(0, now - clock.updatedAt);
+    const remaining = Math.max(
+      0,
+      (clock.running === 'w' ? clock.whiteMs : clock.blackMs) - elapsed,
+    );
+    const next: ClockState =
+      clock.running === 'w'
+        ? { ...clock, whiteMs: remaining, updatedAt: now }
+        : { ...clock, blackMs: remaining, updatedAt: now };
+    this.clock = next;
+    if (remaining <= 0) {
+      this.handleFlag(clock.running);
+      return;
+    }
+    this.setState({ clock: next });
+    if (now - this.lastClockBroadcast >= 900) {
+      this.lastClockBroadcast = now;
+      this.sendToAll({ type: 'clock', clock: next });
+    }
+  }
+
+  private clockExpired(): boolean {
+    const clock = this.clock;
+    if (!clock || !clock.running) return false;
+    const remaining = clock.running === 'w' ? clock.whiteMs : clock.blackMs;
+    const elapsed = Date.now() - clock.updatedAt;
+    if (remaining - elapsed > 0) return false;
+    this.handleFlag(clock.running);
+    return true;
+  }
+
+  private handleFlag(loser: Color): void {
+    if (this.engine.getResult()) return;
+    const winner: Color = loser === 'w' ? 'b' : 'w';
+    this.engine.endByTimeout(winner);
+    if (this.clock) {
+      this.clock = {
+        ...this.clock,
+        running: null,
+        updatedAt: Date.now(),
+        ...(loser === 'w' ? { whiteMs: 0 } : { blackMs: 0 }),
+      };
+    }
+    this.stopClockTicker();
+    this.broadcastSnapshot();
+    this.broadcastClock();
+    const winnerName =
+      winner === this.state.hostColor ? this.state.hostName : this.state.guestName;
+    this.notify(`${winnerName || 'Your opponent'} wins on time.`, 'success');
+  }
+
+  private broadcastClock(): void {
+    if (this.clock) this.setState({ clock: this.clock });
+    if (this.role === 'host') this.sendToAll({ type: 'clock', clock: this.clock });
   }
 
   private guestTokenStorageKey(code: string): string {
@@ -316,9 +475,11 @@ export class SessionManager {
     const conn = this.conn;
     const pending = this.pendingConn;
     const peer = this.peer;
+    const spectators = [...this.spectators.keys()];
     this.conn = null;
     this.pendingConn = null;
     this.peer = null;
+    this.spectators.clear();
     if (conn) {
       try {
         conn.close();
@@ -333,12 +494,22 @@ export class SessionManager {
         /* ignore */
       }
     }
+    for (const spectator of spectators) {
+      try {
+        spectator.close();
+      } catch {
+        /* ignore */
+      }
+    }
     if (peer) {
       try {
         peer.destroy();
       } catch {
         /* ignore */
       }
+    }
+    if (this.state.spectators !== 0) {
+      this.setState({ spectators: 0 });
     }
   }
 
@@ -367,6 +538,25 @@ export class SessionManager {
     }
   }
 
+  /** Sends a host message to the player and every connected spectator. */
+  private sendToAll(message: ClientMessage | HostMessage): void {
+    this.send(message);
+    this.sendToSpectators(message);
+  }
+
+  private sendToSpectators(message: ClientMessage | HostMessage): void {
+    for (const spectator of this.spectators.keys()) {
+      this.sendTo(spectator, message);
+    }
+  }
+
+  private updateSpectatorCount(): void {
+    const count = this.spectators.size;
+    if (this.state.spectators !== count) {
+      this.setState({ spectators: count });
+    }
+  }
+
   private rejectConnection(conn: DataConnection, reason: string): void {
     let sent = false;
     const finish = () => {
@@ -387,7 +577,11 @@ export class SessionManager {
 
   // ---------------------------------------------------------------- host
 
-  hostRoom(name: string, mode: MovementMode): void {
+  hostRoom(
+    name: string,
+    mode: MovementMode,
+    timeControl: TimeControl | null = null,
+  ): void {
     this.stopNetworking();
     this.closed = false;
     this.role = 'host';
@@ -398,8 +592,11 @@ export class SessionManager {
     this.processedMoveIds.clear();
     this.moveIdOrder = [];
     this.engine.reset(mode);
+    this.timeControl = timeControl;
+    this.clock = createClockState(timeControl);
+    this.lastClockBroadcast = 0;
     const hostName = sanitizeName(name, 'Player 1');
-    this.lastHost = { name: hostName, mode };
+    this.lastHost = { name: hostName, mode, timeControl };
     this.setState({
       phase: 'waiting',
       role: 'host',
@@ -411,6 +608,8 @@ export class SessionManager {
       hostColor: 'w',
       guestColor: 'b',
       snapshot: this.engine.getSnapshot(),
+      timeControl,
+      clock: this.clock,
       guestPresent: false,
       incomingRequest: null,
       outgoingRequest: null,
@@ -509,6 +708,11 @@ export class SessionManager {
     if (this.closed) return;
     const metadata = (conn.metadata ?? {}) as Record<string, unknown>;
     const token = typeof metadata.token === 'string' ? metadata.token : '';
+
+    if (metadata.spectator === true) {
+      this.handleIncomingSpectator(conn);
+      return;
+    }
 
     if (!token) {
       this.rejectConnection(conn, 'Invalid join request.');
@@ -614,7 +818,9 @@ export class SessionManager {
           incomingRequest: null,
           outgoingRequest: null,
         });
+        this.resumeClock();
         this.sendWelcome(isReconnect);
+        this.broadcastSnapshot();
         this.notify(
           isReconnect
             ? `${guestName} reconnected.`
@@ -643,6 +849,7 @@ export class SessionManager {
           'Your opponent disconnected. They have 10 minutes to reconnect before this room expires.',
           'error',
         );
+        this.pauseClock();
         this.scheduleRoomExpiry();
       }
     });
@@ -656,9 +863,77 @@ export class SessionManager {
           guestPresent: false,
         });
         this.notify('The data connection failed. Waiting up to 10 minutes for your opponent to reconnect…', 'error');
+        this.pauseClock();
         this.scheduleRoomExpiry();
       }
     });
+  }
+
+  private handleIncomingSpectator(conn: DataConnection): void {
+    if (this.spectators.size >= MAX_SPECTATORS) {
+      this.rejectConnection(conn, 'This room has reached its spectator limit.');
+      return;
+    }
+
+    const epoch = this.connectionEpoch;
+    let admitted = false;
+    const timeout = setTimeout(() => {
+      if (!admitted) {
+        this.rejectConnection(conn, 'Join timed out.');
+      }
+    }, JOIN_TIMEOUT);
+
+    conn.on('data', (data: unknown) => {
+      if (this.closed || epoch !== this.connectionEpoch) return;
+      const message = parseClientMessage(data);
+
+      if (!admitted) {
+        if (!message || message.type !== 'join' || !message.spectator) {
+          clearTimeout(timeout);
+          this.rejectConnection(conn, 'Invalid spectator request.');
+          return;
+        }
+        admitted = true;
+        clearTimeout(timeout);
+        const name = sanitizeName(message.name, 'Spectator');
+        // Drop an older connection from the same spectator (reconnect case).
+        for (const [existing, info] of this.spectators) {
+          if (info.token === message.token && existing !== conn) {
+            this.spectators.delete(existing);
+            try {
+              existing.close();
+            } catch {
+              /* ignore */
+            }
+          }
+        }
+        this.spectators.set(conn, { name, token: message.token });
+        this.updateSpectatorCount();
+        this.sendTo(conn, {
+          type: 'welcome',
+          snapshot: this.engine.getSnapshot(),
+          meta: this.getMeta(),
+          clock: this.clock,
+          reconnect: false,
+        });
+        this.notify(`${name} is now watching.`, 'info');
+        return;
+      }
+
+      // Spectators are read-only: only liveness pings are answered.
+      if (message?.type === 'ping') {
+        this.sendTo(conn, { type: 'pong' });
+      }
+    });
+
+    const remove = () => {
+      clearTimeout(timeout);
+      if (this.spectators.delete(conn)) {
+        this.updateSpectatorCount();
+      }
+    };
+    conn.on('close', remove);
+    conn.on('error', remove);
   }
 
   private sendWelcome(reconnect: boolean): void {
@@ -666,6 +941,7 @@ export class SessionManager {
       type: 'welcome',
       snapshot: this.engine.getSnapshot(),
       meta: this.getMeta(),
+      clock: this.clock,
       reconnect,
     });
   }
@@ -673,10 +949,11 @@ export class SessionManager {
   private broadcastSnapshot(): void {
     const snapshot = this.engine.getSnapshot();
     this.setState({ snapshot });
-    this.send({
+    this.sendToAll({
       type: 'snapshot',
       snapshot,
       meta: this.getMeta(),
+      clock: this.clock,
     });
   }
 
@@ -696,6 +973,7 @@ export class SessionManager {
       case 'resign':
         if (this.engine.getResult()) return;
         this.engine.endByResignation(this.state.hostColor);
+        this.pauseClock();
         this.broadcastSnapshot();
         this.notify('Your opponent resigned.', 'success');
         break;
@@ -724,6 +1002,7 @@ export class SessionManager {
       this.send({ type: 'error', message: 'Opponent is not connected.' });
       return;
     }
+    if (this.clockExpired()) return;
     const outcome = this.engine.tryMove(
       message.from,
       message.to,
@@ -736,10 +1015,12 @@ export class SessionManager {
         type: 'snapshot',
         snapshot: this.engine.getSnapshot(),
         meta: this.getMeta(),
+        clock: this.clock,
       });
       return;
     }
     this.rememberMoveId(message.moveId);
+    this.registerMoveClock(this.state.guestColor);
     this.broadcastSnapshot();
   }
 
@@ -832,12 +1113,14 @@ export class SessionManager {
           this.notify('There is no move to undo.', 'error');
           return;
         }
+        this.resumeClock();
         this.broadcastSnapshot();
         this.notify('Move undone for both players.', 'success');
         break;
       }
       case 'restart': {
         this.engine.reset(this.engine.getMode());
+        this.resetClock();
         this.broadcastSnapshot();
         this.notify('Game restarted.', 'success');
         break;
@@ -847,6 +1130,7 @@ export class SessionManager {
         const hostColor = this.state.hostColor === 'w' ? 'b' : 'w';
         const guestColor = hostColor === 'w' ? 'b' : 'w';
         this.setState({ hostColor, guestColor });
+        this.resetClock();
         this.broadcastSnapshot();
         this.notify('New game started. Colors have been swapped.', 'success');
         break;
@@ -855,6 +1139,7 @@ export class SessionManager {
         const mode = request.payload?.mode;
         if (!mode) return;
         this.engine.setMode(mode);
+        this.resetClock();
         this.broadcastSnapshot();
         this.notify(
           mode === 'free'
@@ -867,6 +1152,7 @@ export class SessionManager {
       case 'draw': {
         if (this.engine.getResult()) return;
         this.engine.endByAgreement();
+        this.pauseClock();
         this.broadcastSnapshot();
         this.notify('Draw agreed.', 'success');
         break;
@@ -877,6 +1163,14 @@ export class SessionManager {
   // --------------------------------------------------------------- guest
 
   joinRoom(code: string, name: string): void {
+    this.connectAs(code, name, false);
+  }
+
+  spectateRoom(code: string, name: string): void {
+    this.connectAs(code, name, true);
+  }
+
+  private connectAs(code: string, name: string, spectator: boolean): void {
     const roomCode = normalizeRoomCode(code);
     if (!isValidRoomCode(roomCode)) {
       this.setState({
@@ -888,17 +1182,25 @@ export class SessionManager {
     }
     this.stopNetworking();
     this.closed = false;
-    this.role = 'guest';
+    this.role = spectator ? 'spectator' : 'guest';
     this.engine.reset('standard');
-    this.myToken = this.readGuestToken(roomCode) ?? createToken();
-    this.saveGuestToken(roomCode, this.myToken);
+    this.myToken = spectator
+      ? createToken()
+      : this.readGuestToken(roomCode) ?? createToken();
+    if (!spectator) this.saveGuestToken(roomCode, this.myToken);
     this.reconnectAttempts = 0;
     this.lastWelcomeSeq = -1;
     this.pendingMove = false;
-    this.lastJoin = { code: roomCode, name: sanitizeName(name, 'Player 2') };
+    this.timeControl = null;
+    this.clock = null;
+    this.lastJoin = {
+      code: roomCode,
+      name: sanitizeName(name, spectator ? 'Spectator' : 'Player 2'),
+    };
+    this.lastJoinSpectator = spectator;
     this.setState({
       phase: 'joining',
-      role: 'guest',
+      role: this.role,
       roomCode,
       status: 'connecting',
       error: null,
@@ -907,7 +1209,10 @@ export class SessionManager {
       hostColor: 'w',
       guestColor: 'b',
       snapshot: this.engine.getSnapshot(),
+      timeControl: null,
+      clock: null,
       guestPresent: false,
+      spectators: 0,
       incomingRequest: null,
       outgoingRequest: null,
       endedReason: null,
@@ -964,6 +1269,7 @@ export class SessionManager {
         metadata: {
           name: this.state.guestName || this.lastJoin?.name || 'Player 2',
           token: this.myToken,
+          spectator: this.role === 'spectator',
         },
       });
     } catch {
@@ -1003,6 +1309,7 @@ export class SessionManager {
         name: this.lastJoin?.name || this.state.guestName,
         token: this.myToken,
         reconnect,
+        spectator: this.role === 'spectator',
       });
       this.setState({ status: reconnect ? 'reconnecting' : 'waiting' });
     });
@@ -1084,7 +1391,9 @@ export class SessionManager {
   }
 
   private scheduleGuestReconnect(): void {
-    if (this.closed || this.role !== 'guest') return;
+    if (this.closed || (this.role !== 'guest' && this.role !== 'spectator')) {
+      return;
+    }
     if (this.state.phase === 'ended' || this.state.phase === 'error') return;
     if (this.reconnectTimer) return;
     if (this.reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
@@ -1120,7 +1429,7 @@ export class SessionManager {
   }
 
   reconnect(): void {
-    if (this.role !== 'guest' || this.closed) return;
+    if ((this.role !== 'guest' && this.role !== 'spectator') || this.closed) return;
     if (this.state.phase === 'ended') return;
     this.reconnectAttempts = 0;
     this.setState({
@@ -1149,6 +1458,9 @@ export class SessionManager {
         break;
       case 'snapshot':
         this.handleRemoteSnapshot(message);
+        break;
+      case 'clock':
+        this.setState({ clock: normalizeReceivedClock(message.clock) });
         break;
       case 'request':
         if (this.state.incomingRequest) {
@@ -1214,6 +1526,7 @@ export class SessionManager {
     this.lastWelcomeSeq = message.snapshot.seq;
     this.pendingMove = false;
     this.engine.loadSnapshot(message.snapshot);
+    this.timeControl = message.meta.timeControl;
     this.setState({
       phase: 'playing',
       status: 'connected',
@@ -1223,7 +1536,10 @@ export class SessionManager {
       hostColor: message.meta.hostColor,
       guestColor: message.meta.guestColor,
       snapshot: message.snapshot,
+      timeControl: message.meta.timeControl,
+      clock: normalizeReceivedClock(message.clock),
       guestPresent: true,
+      spectators: message.meta.spectators ?? 0,
       incomingRequest: null,
       outgoingRequest: null,
       error: null,
@@ -1231,7 +1547,11 @@ export class SessionManager {
       canRetry: false,
     });
     this.notify(
-      message.reconnect ? 'Reconnected to the game.' : 'Connected. Game on.',
+      this.role === 'spectator'
+        ? 'Connected. You are now watching this game.'
+        : message.reconnect
+          ? 'Reconnected to the game.'
+          : 'Connected. Game on.',
       'success',
     );
   }
@@ -1250,8 +1570,11 @@ export class SessionManager {
       guestName: message.meta.guestName || this.state.guestName,
       hostColor: message.meta.hostColor,
       guestColor: message.meta.guestColor,
+      timeControl: message.meta.timeControl,
+      clock: normalizeReceivedClock(message.clock),
       status: 'connected',
       guestPresent: true,
+      spectators: message.meta.spectators ?? 0,
       canRetry: false,
     });
     if (message.snapshot.result) {
@@ -1276,6 +1599,12 @@ export class SessionManager {
     this.engine.setMode(mode);
     if (this.lastHost) this.lastHost = { ...this.lastHost, mode };
     this.setState({ snapshot: this.engine.getSnapshot() });
+    this.sendToAll({
+      type: 'snapshot',
+      snapshot: this.engine.getSnapshot(),
+      meta: this.getMeta(),
+      clock: this.clock,
+    });
     this.notify(
       mode === 'free'
         ? 'Free Movement selected. The game will start with free rules.'
@@ -1284,8 +1613,27 @@ export class SessionManager {
     );
   }
 
+  changeWaitingTimeControl(timeControl: TimeControl | null): void {
+    if (
+      this.role !== 'host' ||
+      this.state.phase !== 'waiting' ||
+      this.state.guestPresent
+    ) {
+      return;
+    }
+    this.timeControl = timeControl;
+    this.clock = createClockState(timeControl);
+    if (this.lastHost) this.lastHost = { ...this.lastHost, timeControl };
+    this.setState({ timeControl, clock: this.clock });
+    this.sendToAll({ type: 'clock', clock: this.clock });
+  }
+
   move(from: Square, to: Square, promotion?: PromotionPiece): void {
     if (this.state.phase !== 'playing') return;
+    if (this.state.role === 'spectator') {
+      this.notify('Spectators cannot move pieces.', 'error');
+      return;
+    }
     if (this.state.status !== 'connected') {
       this.notify('Cannot move while the opponent is disconnected.', 'error');
       return;
@@ -1301,6 +1649,7 @@ export class SessionManager {
     if (this.engine.getResult()) return;
 
     if (this.role === 'host') {
+      if (this.clockExpired()) return;
       const outcome = this.engine.tryMove(
         from,
         to,
@@ -1311,6 +1660,7 @@ export class SessionManager {
         this.notify(outcome.error, 'error');
         return;
       }
+      this.registerMoveClock(this.state.hostColor);
       this.broadcastSnapshot();
       return;
     }
@@ -1340,6 +1690,10 @@ export class SessionManager {
     payload?: { mode: MovementMode },
     options?: { silent?: boolean },
   ): void {
+    if (this.state.role === 'spectator') {
+      this.notify('Spectators cannot send game requests.', 'error');
+      return;
+    }
     if (this.state.status !== 'connected') {
       this.notify('Your opponent is not connected.', 'error');
       return;
@@ -1405,6 +1759,7 @@ export class SessionManager {
   }
 
   respondRequest(accept: boolean): void {
+    if (this.state.role === 'spectator') return;
     const request = this.state.incomingRequest;
     if (!request) return;
     if (this.incomingTimer) {
@@ -1431,10 +1786,15 @@ export class SessionManager {
   }
 
   resign(): void {
+    if (this.state.role === 'spectator') {
+      this.notify('Spectators cannot resign a game.', 'error');
+      return;
+    }
     if (this.state.phase !== 'playing' && this.state.phase !== 'waiting') return;
     if (this.engine.getResult()) return;
     if (this.role === 'host') {
       this.engine.endByResignation(this.state.guestColor);
+      this.pauseClock();
       this.broadcastSnapshot();
       this.notify('You resigned.', 'info');
       return;
@@ -1453,6 +1813,10 @@ export class SessionManager {
 
   endSession(): void {
     if (this.state.phase === 'idle' || this.state.phase === 'ended') return;
+    if (this.state.role === 'spectator') {
+      this.finishSession('You stopped watching this game.', true);
+      return;
+    }
     if (this.role === 'host') {
       this.finishSession('You ended the session.', true, {
         sendEnded: 'The host ended the session.',
@@ -1471,17 +1835,23 @@ export class SessionManager {
   ): void {
     const endingRoomCode = this.state.roomCode;
     if (options?.sendEnded) {
-      this.send({ type: 'ended', reason: options.sendEnded });
+      this.sendToAll({ type: 'ended', reason: options.sendEnded });
+    } else if (!local) {
+      this.sendToSpectators({ type: 'ended', reason });
     }
     this.closed = true;
     this.clearGuestToken(endingRoomCode);
     this.clearRoomExpiry();
     this.connectionEpoch += 1;
     this.clearTimers();
+    if (this.clock) {
+      this.clock = { ...this.clock, running: null, updatedAt: Date.now() };
+    }
     this.setState({
       phase: 'ended',
       status: 'disconnected',
       endedReason: reason,
+      clock: this.clock,
       incomingRequest: null,
       outgoingRequest: null,
       guestPresent: false,
@@ -1499,6 +1869,7 @@ export class SessionManager {
   }
 
   private failSession(message: string): void {
+    this.sendToSpectators({ type: 'ended', reason: message });
     this.stopNetworking();
     this.setState({
       phase: 'error',
@@ -1513,11 +1884,15 @@ export class SessionManager {
 
   retry(): void {
     if (this.lastHost && (!this.role || this.role === 'host')) {
-      this.hostRoom(this.lastHost.name, this.lastHost.mode);
+      this.hostRoom(this.lastHost.name, this.lastHost.mode, this.lastHost.timeControl);
       return;
     }
     if (this.lastJoin) {
-      this.joinRoom(this.lastJoin.code, this.lastJoin.name);
+      if (this.lastJoinSpectator) {
+        this.spectateRoom(this.lastJoin.code, this.lastJoin.name);
+      } else {
+        this.joinRoom(this.lastJoin.code, this.lastJoin.name);
+      }
     }
   }
 
@@ -1526,6 +1901,7 @@ export class SessionManager {
     this.role = null;
     this.lastHost = null;
     this.lastJoin = null;
+    this.lastJoinSpectator = false;
     this.guestToken = null;
     this.clearGuestToken(this.state.roomCode);
     this.clearRoomExpiry();
@@ -1534,6 +1910,8 @@ export class SessionManager {
     this.reconnectAttempts = 0;
     this.lastWelcomeSeq = -1;
     this.pendingMove = false;
+    this.timeControl = null;
+    this.clock = null;
     this.processedMoveIds.clear();
     this.moveIdOrder = [];
     if (this.requestTimer) clearTimeout(this.requestTimer);
@@ -1552,7 +1930,10 @@ export class SessionManager {
       hostColor: 'w',
       guestColor: 'b',
       snapshot: this.engine.getSnapshot(),
+      timeControl: null,
+      clock: null,
       guestPresent: false,
+      spectators: 0,
       incomingRequest: null,
       outgoingRequest: null,
       endedReason: null,
@@ -1563,6 +1944,10 @@ export class SessionManager {
 
   getInviteLink(): string {
     return this.state.roomCode ? inviteLink(this.state.roomCode) : '';
+  }
+
+  getWatchLink(): string {
+    return this.state.roomCode ? watchLink(this.state.roomCode) : '';
   }
 
   dispose(): void {

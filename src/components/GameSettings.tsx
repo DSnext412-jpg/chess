@@ -30,6 +30,7 @@ export function GameSettings({
   const { state, actions } = useSession();
   const [pendingMode, setPendingMode] = useState<MovementMode | null>(null);
   const isHost = state.role === 'host';
+  const isSpectator = state.role === 'spectator';
   const connected = state.status === 'connected';
   const pending = !!(state.incomingRequest || state.outgoingRequest);
   const mode = state.snapshot.mode;
@@ -177,7 +178,7 @@ export function GameSettings({
         </div>
         {!isHost && (
           <span className="inline-flex items-center gap-1 text-[8.5px] text-ivory-200/25">
-            <Lock className="h-2.5 w-2.5" /> Host only
+            <Lock className="h-2.5 w-2.5" /> {isSpectator ? 'Read only' : 'Host only'}
           </span>
         )}
       </div>
@@ -204,9 +205,11 @@ export function GameSettings({
         ))}
       </div>
       <p className="mt-2 text-[9px] leading-4 text-ivory-200/25">
-        {isHost
-          ? 'Changing rules requires your opponent’s approval and starts a new game.'
-          : 'Your opponent controls the movement rules for this room.'}
+        {isSpectator
+          ? 'Spectators cannot change the movement rules. The players control the room.'
+          : isHost
+            ? 'Changing rules requires your opponent’s approval and starts a new game.'
+            : 'Your opponent controls the movement rules for this room.'}
       </p>
 
       <Dialog

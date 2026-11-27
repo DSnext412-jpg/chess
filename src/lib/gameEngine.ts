@@ -128,6 +128,44 @@ export class GameEngine {
     }
   }
 
+  /** Loads an arbitrary standard position, used by the puzzle trainer. */
+  loadFen(fen: string): boolean {
+    let chess: Chess;
+    try {
+      chess = new Chess(fen);
+    } catch {
+      return false;
+    }
+    const rows = chess.board();
+    const board: Board = [];
+    for (let rank = 0; rank < 8; rank += 1) {
+      for (let file = 0; file < 8; file += 1) {
+        const square = rows[rank][file];
+        board.push(
+          square
+            ? {
+                id: createPieceId(),
+                type: square.type as PieceType,
+                color: square.color as Color,
+              }
+            : null,
+        );
+      }
+    }
+    this.mode = 'standard';
+    this.chess = chess;
+    this.board = board;
+    this.turn = chess.turn();
+    this.captured = { w: [], b: [] };
+    this.history = [];
+    this.lastMove = null;
+    this.check = chess.isCheck();
+    this.result = this.evaluateResult();
+    this.seq += 1;
+    this.undoStack = [];
+    return true;
+  }
+
   canMove(from: Square, to: Square, allowedColor?: Color): boolean {
     if (this.result) return false;
     if (from === to) return false;
@@ -442,6 +480,16 @@ export class GameEngine {
       type: 'agreement',
       winner: null,
       reason: 'Draw by agreement',
+    };
+    this.check = false;
+    this.seq += 1;
+  }
+
+  endByTimeout(winner: Color): void {
+    this.result = {
+      type: 'timeout',
+      winner,
+      reason: `${winner === 'w' ? 'White' : 'Black'} wins on time`,
     };
     this.check = false;
     this.seq += 1;

@@ -1,5 +1,12 @@
 import { motion } from 'framer-motion';
-import { ArrowRight, Home, LogOut, Sparkles, UserRound } from 'lucide-react';
+import {
+  ArrowRight,
+  History,
+  Home,
+  LogOut,
+  Sparkles,
+  UserRound,
+} from 'lucide-react';
 import { useSession } from '../hooks/useSession';
 import { Logo } from './ui/Logo';
 import { Button } from './ui/Button';
@@ -9,11 +16,15 @@ import { PIECE_THEMES } from '../lib/themes';
 interface SessionEndedProps {
   onHome: () => void;
   onCreate: () => void;
+  onProfile: () => void;
 }
 
-export function SessionEnded({ onHome, onCreate }: SessionEndedProps) {
+export function SessionEnded({ onHome, onCreate, onProfile }: SessionEndedProps) {
   const { state, actions } = useSession();
   const isHost = state.role === 'host';
+  const isSpectator = state.role === 'spectator';
+  const stoppedWatching =
+    isSpectator && (state.endedReason ?? '').toLowerCase().includes('stopped watching');
 
   return (
     <div className="relative flex min-h-screen flex-col overflow-hidden">
@@ -26,7 +37,7 @@ export function SessionEnded({ onHome, onCreate }: SessionEndedProps) {
         <Logo link={false} />
         <span className="inline-flex items-center gap-2 rounded-full border border-white/[0.07] bg-white/[0.025] px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-ivory-200/35">
           <LogOut className="h-3 w-3" />
-          Room closed
+          {isSpectator ? 'Stream closed' : 'Room closed'}
         </span>
       </header>
 
@@ -49,13 +60,19 @@ export function SessionEnded({ onHome, onCreate }: SessionEndedProps) {
             />
           </div>
 
-          <p className="eyebrow mt-6">Session ended</p>
+          <p className="eyebrow mt-6">
+            {isSpectator ? 'Spectating ended' : 'Session ended'}
+          </p>
           <h1 className="mt-2 font-display text-4xl font-semibold text-ivory-50 sm:text-5xl">
-            The board is closed.
+            {isSpectator
+              ? stoppedWatching
+                ? 'Thanks for watching.'
+                : 'That game is over.'
+              : 'The board is closed.'}
           </h1>
           <p className="mx-auto mt-3 max-w-sm text-[13px] leading-6 text-ivory-200/45">
             {state.endedReason ??
-              'This temporary room is no longer available. Nothing was saved.'}
+              'This temporary room is no longer available.'}
           </p>
 
           <div className="mt-6 flex flex-wrap items-center justify-center gap-2 text-[10px] text-ivory-200/30">
@@ -66,7 +83,7 @@ export function SessionEnded({ onHome, onCreate }: SessionEndedProps) {
             )}
             <span className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.07] bg-white/[0.02] px-2.5 py-1">
               <UserRound className="h-2.5 w-2.5" />
-              {isHost ? state.hostName : state.guestName}
+              {isSpectator ? 'Spectator' : isHost ? state.hostName : state.guestName}
             </span>
             <span className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.07] bg-white/[0.02] px-2.5 py-1">
               Peer-to-peer
@@ -74,18 +91,30 @@ export function SessionEnded({ onHome, onCreate }: SessionEndedProps) {
           </div>
 
           <div className="mt-8 flex flex-col gap-2 sm:flex-row sm:justify-center">
-            <Button
-              onClick={() => {
-                actions.reset();
-                onCreate();
-              }}
-              icon={<Sparkles className="h-4 w-4" />}
-              trailingIcon={<ArrowRight className="h-4 w-4" />}
-            >
-              New room
-            </Button>
+            {!isSpectator && (
+              <Button
+                onClick={() => {
+                  actions.reset();
+                  onCreate();
+                }}
+                icon={<Sparkles className="h-4 w-4" />}
+                trailingIcon={<ArrowRight className="h-4 w-4" />}
+              >
+                New room
+              </Button>
+            )}
             <Button
               variant="secondary"
+              onClick={() => {
+                actions.reset();
+                onProfile();
+              }}
+              icon={<History className="h-4 w-4" />}
+            >
+              View archive
+            </Button>
+            <Button
+              variant="ghost"
               onClick={() => {
                 actions.reset();
                 onHome();
@@ -97,8 +126,8 @@ export function SessionEnded({ onHome, onCreate }: SessionEndedProps) {
           </div>
 
           <p className="mt-6 text-[10px] leading-5 text-ivory-200/25">
-            Temporary rooms live only in memory. No game history, names or
-            account details are stored.
+            Temporary rooms live only in memory. Finished games can be replayed
+            from the archive on this device.
           </p>
         </motion.div>
       </main>

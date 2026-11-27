@@ -322,7 +322,12 @@ function King({ colors, body, base, head, outline }: PieceInternals) {
 }
 
 
-function ClassicStauntonPiece({ type, color, className = '', title }: ChessPieceProps) {
+function ClassicStauntonPiece({
+  type,
+  color,
+  className = '',
+  title,
+}: Pick<ChessPieceProps, 'type' | 'color' | 'className' | 'title'>) {
   const fill = color === 'w' ? '#fffdf7' : '#080808';
   const stroke = color === 'w' ? '#111111' : '#000000';
   const common = { fill, stroke, strokeWidth: 3.2, strokeLinejoin: 'round' as const, strokeLinecap: 'round' as const };
@@ -360,6 +365,136 @@ function ClassicStauntonPiece({ type, color, className = '', title }: ChessPiece
   );
 }
 
+function NeoPiece({
+  type,
+  color,
+  theme,
+  className = '',
+  title,
+}: ChessPieceProps) {
+  const colors = color === 'w' ? theme.white : theme.black;
+  const fill = colors.body;
+  const stroke = color === 'w' ? colors.outline : colors.highlight;
+  const accent = color === 'w' ? colors.bodyMid : colors.bodyDark;
+  const common = {
+    fill,
+    stroke,
+    strokeWidth: 3,
+    strokeLinejoin: 'round' as const,
+    strokeLinecap: 'round' as const,
+  };
+
+  return (
+    <svg
+      viewBox="0 0 100 100"
+      className={className}
+      role={title ? 'img' : undefined}
+      aria-hidden={title ? undefined : true}
+      aria-label={title}
+      preserveAspectRatio="xMidYMid meet"
+    >
+      {type === 'p' && (
+        <g {...common}>
+          <circle cx="50" cy="34" r="12.5" />
+          <path d="M41 49h18l3 21H38z" />
+          <rect x="28" y="80" width="44" height="11" rx="5.5" />
+          <circle cx="45" cy="30" r="3.4" fill={colors.highlight} opacity="0.22" stroke="none" />
+        </g>
+      )}
+      {type === 'r' && (
+        <g {...common}>
+          <path d="M25 22h11v9h9v-9h10v9h9v-9h11v19H25z" />
+          <path d="M33 41h34l-3 39H36z" />
+          <rect x="27" y="80" width="46" height="11" rx="5.5" />
+          <path
+            d="M37 51h26M36 61h28M35 71h30"
+            fill="none"
+            stroke={accent}
+            strokeWidth="2.4"
+            strokeLinecap="round"
+            opacity="0.65"
+          />
+        </g>
+      )}
+      {type === 'n' && (
+        <g {...common}>
+          <path d="M31 84c-2-12 2-22 11-28-4-7-2-16 6-24l-2-11 13 8 12 3 7 13-4 12c-5 4-8 9-8 16l3 11z" />
+          <path d="M47 27 44 16l10 7Z" fill={accent} stroke="none" opacity="0.55" />
+          <circle cx="66" cy="43" r="2.7" fill={stroke} stroke="none" />
+          <path
+            d="M39 61c8-6 18-8 27-6"
+            fill="none"
+            stroke={stroke}
+            strokeWidth="2.4"
+            strokeLinecap="round"
+            opacity="0.5"
+          />
+          <rect x="28" y="80" width="44" height="11" rx="5.5" />
+        </g>
+      )}
+      {type === 'b' && (
+        <g {...common}>
+          <circle cx="50" cy="14" r="4.5" />
+          <path d="M50 20c9 10 16 20 16 30 0 9-7 15-16 15s-16-6-16-15c0-10 7-20 16-30z" />
+          <path
+            d="M50 36v16M43 44h14"
+            fill="none"
+            stroke={stroke}
+            strokeWidth="2.6"
+            strokeLinecap="round"
+          />
+          <rect x="30" y="63" width="40" height="8" rx="4" />
+          <rect x="27" y="80" width="46" height="11" rx="5.5" />
+          <path
+            d="M41 58c1-7 4-13 8-18"
+            fill="none"
+            stroke={colors.highlight}
+            strokeWidth="2.4"
+            strokeOpacity="0.32"
+            strokeLinecap="round"
+          />
+        </g>
+      )}
+      {type === 'q' && (
+        <g {...common}>
+          <path d="M31 44 27 24l11 8 6-16 6 16 6-16 6 16 11-8-4 20z" />
+          <circle cx="27" cy="22" r="4" />
+          <circle cx="44" cy="14" r="4" />
+          <circle cx="56" cy="14" r="4" />
+          <circle cx="73" cy="22" r="4" />
+          <path d="M32 44h36l-5 36H37z" />
+          <rect x="27" y="80" width="46" height="11" rx="5.5" />
+          <path
+            d="M36 52h28"
+            fill="none"
+            stroke={accent}
+            strokeWidth="2.4"
+            strokeLinecap="round"
+            opacity="0.6"
+          />
+        </g>
+      )}
+      {type === 'k' && (
+        <g {...common}>
+          <rect x="46" y="8" width="8" height="19" rx="2" />
+          <rect x="40" y="14" width="20" height="7" rx="2" />
+          <path d="M33 45 31 30l10 6 9-12 9 12 10-6-2 15z" />
+          <path d="M33 45h34l-4 35H37z" />
+          <rect x="27" y="80" width="46" height="11" rx="5.5" />
+          <path
+            d="M36 53h28"
+            fill="none"
+            stroke={accent}
+            strokeWidth="2.4"
+            strokeLinecap="round"
+            opacity="0.6"
+          />
+        </g>
+      )}
+    </svg>
+  );
+}
+
 export function ChessPiece({
   type,
   color,
@@ -370,6 +505,17 @@ export function ChessPiece({
   const uid = useId().replace(/[^a-zA-Z0-9]/g, '');
   if (theme.style === 'classic-staunton') {
     return <ClassicStauntonPiece type={type} color={color} className={className} title={title} />;
+  }
+  if (theme.style === 'neo') {
+    return (
+      <NeoPiece
+        type={type}
+        color={color}
+        theme={theme}
+        className={className}
+        title={title}
+      />
+    );
   }
 
   const colors = color === 'w' ? theme.white : theme.black;

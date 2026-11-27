@@ -1,4 +1,10 @@
-import type { GameSnapshot, MovementMode, SessionMeta, Square } from './chess';
+import type {
+  ClockState,
+  GameSnapshot,
+  MovementMode,
+  SessionMeta,
+  Square,
+} from './chess';
 
 export type RequestType =
   | 'undo'
@@ -12,6 +18,8 @@ export interface JoinMessage {
   name: string;
   token: string;
   reconnect: boolean;
+  /** True when the peer only wants to watch, never play. */
+  spectator: boolean;
 }
 
 export interface MoveMessage {
@@ -60,6 +68,7 @@ export interface WelcomeMessage {
   type: 'welcome';
   snapshot: GameSnapshot;
   meta: SessionMeta;
+  clock: ClockState | null;
   reconnect: boolean;
 }
 
@@ -67,6 +76,12 @@ export interface SnapshotMessage {
   type: 'snapshot';
   snapshot: GameSnapshot;
   meta: SessionMeta;
+  clock: ClockState | null;
+}
+
+export interface ClockMessage {
+  type: 'clock';
+  clock: ClockState | null;
 }
 
 export interface HostRequestMessage {
@@ -104,6 +119,7 @@ export interface PongMessage {
 export type HostMessage =
   | WelcomeMessage
   | SnapshotMessage
+  | ClockMessage
   | HostRequestMessage
   | HostResponseMessage
   | ErrorMessage

@@ -5,6 +5,7 @@ import {
   Clock,
   Copy,
   Crown,
+  Eye,
   Link2,
   LogOut,
   Share2,
@@ -22,6 +23,10 @@ import { ConnectionBadge } from './ui/ConnectionBadge';
 import { ChessPiece } from './ChessPiece';
 import { PIECE_THEMES } from '../lib/themes';
 import { copyText } from '../lib/clipboard';
+import {
+  TIME_CONTROL_OPTIONS,
+  timeControlLabel,
+} from '../lib/clock';
 import { useSession } from '../hooks/useSession';
 
 interface WaitingRoomProps {
@@ -30,14 +35,20 @@ interface WaitingRoomProps {
 
 export function WaitingRoom({ state }: WaitingRoomProps) {
   const { actions } = useSession();
-  const [copied, setCopied] = useState<'code' | 'link' | null>(null);
+  const [copied, setCopied] = useState<'code' | 'link' | 'watch' | null>(null);
   const [confirmClose, setConfirmClose] = useState(false);
 
   const link = actions.getInviteLink();
+  const watch = actions.getWatchLink();
   const isFree = state.snapshot.mode === 'free';
 
-  const copy = async (kind: 'code' | 'link') => {
-    const value = kind === 'code' ? state.roomCode ?? '' : link;
+  const copy = async (kind: 'code' | 'link' | 'watch') => {
+    const value =
+      kind === 'code'
+        ? state.roomCode ?? ''
+        : kind === 'watch'
+          ? watch
+          : link;
     const ok = await copyText(value);
     if (ok) {
       setCopied(kind);
@@ -75,6 +86,12 @@ export function WaitingRoom({ state }: WaitingRoomProps) {
       <header className="container-page flex h-20 items-center justify-between">
         <Logo link={false} />
         <div className="flex items-center gap-3">
+          {state.spectators > 0 && (
+            <span className="hidden items-center gap-1.5 rounded-full border border-white/[0.07] bg-white/[0.025] px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-ivory-200/40 sm:inline-flex">
+              <Eye className="h-3 w-3" />
+              {state.spectators} watching
+            </span>
+          )}
           <ConnectionBadge status={state.status} />
           <Button
             variant="ghost"
@@ -176,6 +193,39 @@ export function WaitingRoom({ state }: WaitingRoomProps) {
                   {copied === 'link' ? 'Copied' : 'Copy'}
                 </Button>
               </div>
+            </div>
+
+            <div className="mt-4">
+              <label className="field-label" htmlFor="spectator-link">
+                Spectator link (optional)
+              </label>
+              <div className="flex gap-2">
+                <input
+                  id="spectator-link"
+                  readOnly
+                  value={watch}
+                  className="input h-11 flex-1 truncate bg-black/30 font-mono text-[11px] tracking-tight text-ivory-200/60"
+                  onFocus={(event) => event.currentTarget.select()}
+                />
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-11 shrink-0 rounded-xl"
+                  onClick={() => void copy('watch')}
+                  icon={
+                    copied === 'watch' ? (
+                      <Check className="h-3.5 w-3.5 text-emerald-300" />
+                    ) : (
+                      <Eye className="h-3.5 w-3.5" />
+                    )
+                  }
+                >
+                  {copied === 'watch' ? 'Copied' : 'Copy'}
+                </Button>
+              </div>
+              <p className="mt-1.5 text-left text-[10px] text-ivory-200/30">
+                Anyone with this link can watch live, read-only.
+              </p>
             </div>
 
             <div className="mt-4 flex flex-col gap-2 sm:flex-row">
@@ -307,6 +357,49 @@ export function WaitingRoom({ state }: WaitingRoomProps) {
               </div>
               <p className="mt-2 text-[10px] leading-4 text-ivory-200/25">
                 You can change rules until your opponent joins.
+              </p>
+            </div>
+
+            <div className="card p-5">
+              <div className="flex items-center justify-between">
+                <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-ivory-200/35">
+                  Time control
+                </p>
+                <span className="chip">
+                  <Clock className="h-3 w-3 text-gold-300" />
+                  {timeControlLabel(state.timeControl)}
+                </span>
+              </div>
+              <p className="mt-3 text-[11.5px] leading-5 text-ivory-200/45">
+                {state.timeControl
+                  ? 'Each side gets this much time. Running out of time loses the game.'
+                  : 'No clock — play without time pressure.'}
+              </p>
+              <div className="mt-4 grid grid-cols-2 gap-2">
+                {TIME_CONTROL_OPTIONS.map((option) => {
+                  const selected =
+                    timeControlLabel(state.timeControl) ===
+                    timeControlLabel(option.control);
+                  return (
+                    <button
+                      key={option.id}
+                      type="button"
+                      onClick={() =>
+                        actions.changeWaitingTimeControl(option.control)
+                      }
+                      className={`rounded-lg border px-3 py-2 text-[11px] font-semibold transition ${
+                        selected
+                          ? 'border-gold-400/35 bg-gold-400/[0.08] text-gold-200'
+                          : 'border-white/[0.07] bg-white/[0.02] text-ivory-200/45 hover:border-white/15'
+                      }`}
+                    >
+                      {option.name}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="mt-2 text-[10px] leading-4 text-ivory-200/25">
+                You can change this until your opponent joins.
               </p>
             </div>
 

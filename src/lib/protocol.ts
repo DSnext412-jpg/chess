@@ -1,5 +1,6 @@
 import { isSquare } from './board';
 import type {
+  ClockState,
   GameSnapshot,
   HistoryEntry,
   MovementMode,
@@ -7,6 +8,7 @@ import type {
   ResultType,
   SessionMeta,
   Square,
+  TimeControl,
 } from '../types/chess';
 import type {
   ClientMessage,
@@ -28,6 +30,7 @@ const RESULT_TYPES = [
   'draw',
   'resignation',
   'agreement',
+  'timeout',
   'session',
 ];
 
@@ -227,13 +230,64 @@ export function parseMeta(value: unknown): SessionMeta | null {
   ) {
     return null;
   }
+  const timeControl =
+    value.timeControl === undefined || value.timeControl === null
+      ? null
+      : parseTimeControl(value.timeControl);
+  if (value.timeControl !== undefined && value.timeControl !== null && !timeControl) {
+    return null;
+  }
+  const spectators =
+    typeof value.spectators === 'number' &&
+    Number.isInteger(value.spectators) &&
+    value.spectators >= 0 &&
+    value.spectators <= 100
+      ? value.spectators
+      : 0;
   return {
     roomCode: value.roomCode.toUpperCase(),
     hostName: value.hostName,
     guestName: value.guestName,
     hostColor: value.hostColor,
     guestColor: value.guestColor,
+    timeControl,
+    spectators,
   };
+}
+
+function parseTimeControl(value: unknown): TimeControl | null {
+  if (!isRecord(value)) return null;
+  const { initialMs, incrementMs } = value;
+  if (typeof initialMs !== 'number' || !Number.isFinite(initialMs)) return null;
+  if (typeof incrementMs !== 'number' || !Number.isFinite(incrementMs)) return null;
+  if (initialMs < 0 || initialMs > 3 * 60 * 60 * 1000) return null;
+  if (incrementMs < 0 || incrementMs > 60_000) return null;
+  return { initialMs, incrementMs };
+}
+
+export function parseClock(value: unknown): ClockState | null {
+  if (!isRecord(value)) return null;
+  const { whiteMs, blackMs, updatedAt } = value;
+  const running = value.running === undefined ? null : value.running;
+  if (typeof whiteMs !== 'number' || !Number.isFinite(whiteMs)) return null;
+  if (typeof blackMs !== 'number' || !Number.isFinite(blackMs)) return null;
+  if (typeof updatedAt !== 'number' || !Number.isFinite(updatedAt)) return null;
+  if (running !== null && !isColor(running)) return null;
+  return {
+    whiteMs: Math.max(0, whiteMs),
+    blackMs: Math.max(0, blackMs),
+    running: running as 'w' | 'b' | null,
+    updatedAt,
+  };
+}
+
+function parseOptionalClock(
+  value: unknown,
+): { ok: boolean; clock: ClockState | null } {
+  if (value === undefined || value === null) return { ok: true, clock: null };
+  const clock = parseClock(value);
+  if (!clock) return { ok: false, clock: null };
+  return { ok: true, clock };
 }
 
 function parseRequest(value: Record<string, unknown>): boolean {
@@ -246,8 +300,7 @@ function parseRequest(value: Record<string, unknown>): boolean {
   return true;
 }
 
-export function parseClientMessage(value: unknown): ClientMessage | null {
-  if (!isRecord(value) || typeof value.type !== 'string') return null;
+export function parseClientMessage(value: unknown): ClientMessage | null {  if (!isRecord(value) || typeof value.type !== 'string') return null;
   switch (value.type) {
     case 'join':
       if (
@@ -263,6 +316,7 @@ export function parseClientMessage(value: unknown): ClientMessage | null {
         name: value.name,
         token: value.token,
         reconnect: value.reconnect,
+        spectator: value.spectator === true,
       };
     case 'move': {
       if (
@@ -322,21 +376,29 @@ export function parseHostMessage(value: unknown): HostMessage | null {
     case 'welcome': {
       const snapshot = parseSnapshot(value.snapshot);
       const meta = parseMeta(value.meta);
-      if (!snapshot || !meta || typeof value.reconnect !== 'boolean') {
+      const clock = parseOptionalClock(value.clock);
+      if (!snapshot || !meta || !clock.ok || typeof value.reconnect !== 'boolean') {
         return null;
       }
       return {
         type: 'welcome',
         snapshot,
         meta,
+        clock: clock.clock,
         reconnect: value.reconnect,
       };
     }
     case 'snapshot': {
       const snapshot = parseSnapshot(value.snapshot);
       const meta = parseMeta(value.meta);
-      if (!snapshot || !meta) return null;
-      return { type: 'snapshot', snapshot, meta };
+      const clock = parseOptionalClock(value.clock);
+      if (!snapshot || !meta || !clock.ok) return null;
+      return { type: 'snapshot', snapshot, meta, clock: clock.clock };
+    }
+    case 'clock': {
+      const clock = parseOptionalClock(value.clock);
+      if (!clock.ok) return null;
+      return { type: 'clock', clock: clock.clock };
     }
     case 'request':
       if (!parseRequest(value)) return null;

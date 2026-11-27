@@ -1,4 +1,10 @@
-export type BoardThemeId = 'walnut' | 'slate' | 'emerald' | 'midnight';
+export type BoardThemeId =
+  | 'walnut'
+  | 'slate'
+  | 'emerald'
+  | 'midnight'
+  | 'sand'
+  | 'coral';
 
 export interface BoardTheme {
   id: BoardThemeId;
@@ -92,9 +98,54 @@ export const BOARD_THEMES: Record<BoardThemeId, BoardTheme> = {
     legalDot: 'rgba(14, 22, 34, 0.32)',
     legalRing: 'rgba(14, 22, 34, 0.34)',
   },
+  sand: {
+    id: 'sand',
+    name: 'Sand',
+    light: '#efe6d2',
+    lightAlt: '#e6d8bd',
+    dark: '#a98a5e',
+    darkAlt: '#95774d',
+    frame: '#211a10',
+    frameAlt: '#3a2c1c',
+    edge: '#cdb183',
+    coordinateOnLight: 'rgba(84,66,42,0.7)',
+    coordinateOnDark: 'rgba(250,243,227,0.74)',
+    lastMove: 'rgba(236, 199, 112, 0.44)',
+    selected: 'rgba(240, 205, 122, 0.55)',
+    check: 'rgba(204, 60, 52, 0.6)',
+    legalDot: 'rgba(48, 37, 22, 0.32)',
+    legalRing: 'rgba(48, 37, 22, 0.34)',
+  },
+  coral: {
+    id: 'coral',
+    name: 'Coral',
+    light: '#f4e3d8',
+    lightAlt: '#ebd5c6',
+    dark: '#b5684f',
+    darkAlt: '#a05740',
+    frame: '#2a1512',
+    frameAlt: '#41211b',
+    edge: '#d8a48c',
+    coordinateOnLight: 'rgba(104,57,44,0.7)',
+    coordinateOnDark: 'rgba(253,240,232,0.76)',
+    lastMove: 'rgba(247, 190, 118, 0.42)',
+    selected: 'rgba(250, 200, 140, 0.55)',
+    check: 'rgba(196, 48, 44, 0.62)',
+    legalDot: 'rgba(74, 36, 28, 0.32)',
+    legalRing: 'rgba(74, 36, 28, 0.34)',
+  },
 };
 
-export type PieceThemeId = 'ivory' | 'marble' | 'bronze' | 'obsidian' | 'sapphire' | 'rose-gold' | 'classic-staunton';
+export type PieceThemeId =
+  | 'ivory'
+  | 'marble'
+  | 'bronze'
+  | 'obsidian'
+  | 'sapphire'
+  | 'rose-gold'
+  | 'neo'
+  | 'neon'
+  | 'classic-staunton';
 
 export interface PieceColors {
   body: string;
@@ -111,7 +162,7 @@ export interface PieceTheme {
   name: string;
   white: PieceColors;
   black: PieceColors;
-  style?: 'classic-staunton';
+  style?: 'classic-staunton' | 'neo';
 }
 
 export const PIECE_THEMES: Record<PieceThemeId, PieceTheme> = {
@@ -258,6 +309,52 @@ export const PIECE_THEMES: Record<PieceThemeId, PieceTheme> = {
     black: {
       body: '#080808', bodyMid: '#111111', bodyDark: '#000000',
       highlight: '#292929', base: '#090909', baseDark: '#000000', outline: '#000000',
+    },
+  },
+  neo: {
+    id: 'neo',
+    name: 'Neo',
+    style: 'neo',
+    white: {
+      body: '#f7f9fc',
+      bodyMid: '#dbe4f0',
+      bodyDark: '#9db0c9',
+      highlight: '#ffffff',
+      base: '#cfd9e7',
+      baseDark: '#8094ae',
+      outline: '#5d7089',
+    },
+    black: {
+      body: '#2c3543',
+      bodyMid: '#1a212c',
+      bodyDark: '#0a0e14',
+      highlight: '#8fa7c6',
+      base: '#222b38',
+      baseDark: '#070a0f',
+      outline: '#0b0f16',
+    },
+  },
+  neon: {
+    id: 'neon',
+    name: 'Neon',
+    style: 'neo',
+    white: {
+      body: '#f7f1ff',
+      bodyMid: '#e3d5fb',
+      bodyDark: '#b192e8',
+      highlight: '#ffffff',
+      base: '#d6c4f4',
+      baseDark: '#9a78da',
+      outline: '#7d5abb',
+    },
+    black: {
+      body: '#2a1f45',
+      bodyMid: '#191030',
+      bodyDark: '#08040f',
+      highlight: '#b79bf0',
+      base: '#20163a',
+      baseDark: '#06030c',
+      outline: '#140a26',
     },
   },
 };

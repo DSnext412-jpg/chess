@@ -2,6 +2,7 @@ import { Crown, Sparkles, Wifi, WifiOff } from 'lucide-react';
 import type { Color, MovementMode } from '../types/chess';
 import { ChessPiece } from './ChessPiece';
 import { PIECE_THEMES } from '../lib/themes';
+import { formatClock, isLowTime } from '../lib/clock';
 
 interface PlayerInfoProps {
   name: string;
@@ -12,6 +13,8 @@ interface PlayerInfoProps {
   mode: MovementMode;
   gameOver: boolean;
   advantage: number;
+  clockMs?: number;
+  clockActive?: boolean;
 }
 
 export function PlayerInfo({
@@ -23,8 +26,11 @@ export function PlayerInfo({
   mode,
   gameOver,
   advantage,
+  clockMs,
+  clockActive = false,
 }: PlayerInfoProps) {
   const active = online && !gameOver && (mode === 'free' || isTurn);
+  const low = clockMs !== undefined && isLowTime(clockMs);
 
   return (
     <div
@@ -92,6 +98,20 @@ export function PlayerInfo({
       </div>
 
       <div className="flex shrink-0 items-center gap-2">
+        {clockMs !== undefined && (
+          <span
+            className={`inline-flex min-w-[58px] items-center justify-center rounded-lg border px-2.5 py-1 font-mono text-[15px] font-semibold tabular-nums transition-colors ${
+              low
+                ? 'border-red-400/40 bg-red-500/[0.12] text-red-200'
+                : clockActive
+                  ? 'border-gold-400/40 bg-gold-400/[0.1] text-gold-100'
+                  : 'border-white/10 bg-black/30 text-ivory-100/80'
+            }`}
+            title={clockActive ? 'Your clock is running' : undefined}
+          >
+            {formatClock(clockMs)}
+          </span>
+        )}
         {gameOver ? (
           <span className="rounded-full border border-white/10 bg-white/[0.03] px-2.5 py-1 text-[9px] font-bold uppercase tracking-[0.12em] text-ivory-200/35">
             Finished

@@ -7,6 +7,7 @@ import {
   LockKeyhole,
   ShieldCheck,
   Sparkles,
+  Timer,
   UserRound,
   Wifi,
 } from 'lucide-react';
@@ -15,6 +16,11 @@ import { Button } from './ui/Button';
 import { Logo } from './ui/Logo';
 import { ChessPiece } from './ChessPiece';
 import { PIECE_THEMES } from '../lib/themes';
+import {
+  DEFAULT_TIME_CONTROL_ID,
+  TIME_CONTROL_OPTIONS,
+  timeControlOption,
+} from '../lib/clock';
 import { useSession } from '../hooks/useSession';
 
 interface CreateRoomProps {
@@ -47,10 +53,11 @@ export function CreateRoom({ onBack }: CreateRoomProps) {
   const { actions } = useSession();
   const [name, setName] = useState('');
   const [mode, setMode] = useState<MovementMode>('standard');
+  const [timeControlId, setTimeControlId] = useState(DEFAULT_TIME_CONTROL_ID);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    actions.hostRoom(name, mode);
+    actions.hostRoom(name, mode, timeControlOption(timeControlId).control);
   };
 
   return (
@@ -162,6 +169,39 @@ export function CreateRoom({ onBack }: CreateRoomProps) {
                               />
                             </svg>
                           )}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <span className="field-label">Time control</span>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                  {TIME_CONTROL_OPTIONS.map((option) => {
+                    const selected = timeControlId === option.id;
+                    return (
+                      <button
+                        key={option.id}
+                        type="button"
+                        onClick={() => setTimeControlId(option.id)}
+                        className={`rounded-xl border px-3 py-2.5 text-left transition-all duration-200 ${
+                          selected
+                            ? 'border-gold-400/45 bg-gold-400/[0.07]'
+                            : 'border-white/[0.08] bg-white/[0.025] hover:border-white/15 hover:bg-white/[0.04]'
+                        }`}
+                      >
+                        <span
+                          className={`flex items-center gap-1.5 text-[12px] font-bold ${
+                            selected ? 'text-gold-200' : 'text-ivory-50'
+                          }`}
+                        >
+                          <Timer className="h-3 w-3" strokeWidth={1.8} />
+                          {option.name}
+                        </span>
+                        <span className="mt-0.5 block text-[10.5px] text-ivory-200/40">
+                          {option.detail}
                         </span>
                       </button>
                     );

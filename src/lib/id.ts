@@ -62,6 +62,12 @@ export function inviteLink(code: string): string {
   return `${origin}${pathname}#/join/${code}`;
 }
 
+export function watchLink(code: string): string {
+  if (typeof window === 'undefined') return `#/watch/${code}`;
+  const { origin, pathname } = window.location;
+  return `${origin}${pathname}#/watch/${code}`;
+}
+
 export function sanitizeName(value: string, fallback = 'Player'): string {
   const cleaned = value
     .replace(/[\u0000-\u001f\u007f<>]/g, '')

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { Chess, type Square as ChessSquare } from 'chess.js';
 import { Maximize2, Minimize2 } from 'lucide-react';
 import type {
@@ -20,6 +20,12 @@ import { Dialog } from './ui/Dialog';
 import { Button } from './ui/Button';
 import { PIECE_NAMES } from '../types/chess';
 
+export interface BoardArrow {
+  from: Square;
+  to: Square;
+  color: string;
+}
+
 interface ChessBoardProps {
   snapshot: GameSnapshot;
   boardTheme: BoardTheme;
@@ -29,6 +35,7 @@ interface ChessBoardProps {
   legalHints: boolean;
   interactive: boolean;
   onMove: (from: Square, to: Square, promotion?: PromotionPiece) => void;
+  arrows?: BoardArrow[];
 }
 
 interface PromotionState {
@@ -53,12 +60,14 @@ export function ChessBoard({
   legalHints,
   interactive,
   onMove,
+  arrows = [],
 }: ChessBoardProps) {
   const [selected, setSelected] = useState<Square | null>(null);
   const [promotion, setPromotion] = useState<PromotionState | null>(null);
   const [fullscreen, setFullscreen] = useState(false);
   const [pseudoFullscreen, setPseudoFullscreen] = useState(false);
   const boardRef = useRef<HTMLDivElement>(null);
+  const reduceMotion = useReducedMotion();
 
   const isFlipped = (myColor === 'b') !== flippedPreference;
   const expanded = fullscreen || pseudoFullscreen;
@@ -180,6 +189,15 @@ export function ChessBoard({
 
   const light = (actualIndex: number) => isLightSquare(actualIndex);
 
+  const squareCenter = (square: Square) => {
+    const index = squareToIndex(square);
+    const displayIndex = isFlipped ? 63 - index : index;
+    return {
+      x: (displayIndex % 8) + 0.5,
+      y: Math.floor(displayIndex / 8) + 0.5,
+    };
+  };
+
   const boardContent = (
     <div
       className={`board-shell w-full transition-shadow duration-300 ${
@@ -277,7 +295,7 @@ export function ChessBoard({
                   )}
                   {isCheck && (
                     <span
-                      className="pointer-events-none absolute inset-0 animate-pulse"
+                      className="pointer-events-none absolute inset-0 animate-pulse motion-reduce:animate-none"
                       style={{
                         background: `radial-gradient(circle at 50% 50%, ${boardTheme.check}, transparent 72%)`,
                       }}
@@ -334,27 +352,68 @@ export function ChessBoard({
                 const displayIndex = isFlipped ? 63 - actualIndex : actualIndex;
                 const file = displayIndex % 8;
                 const row = Math.floor(displayIndex / 8);
+                const pieceSquare = indexToSquare(actualIndex);
+                const isSelectedPiece = selected === pieceSquare;
+                const isLastDestination =
+                  snapshot.lastMove?.to === pieceSquare;
                 return (
                   <motion.div
                     key={`${piece.id}-${isFlipped ? 'flip' : 'normal'}`}
                     className="absolute left-0 top-0 h-[12.5%] w-[12.5%]"
-                    initial={{ opacity: 0, scale: 0.72, x: `${file * 100}%`, y: `${row * 100}%` }}
-                    animate={{
-                      opacity: 1,
-                      scale: 1,
-                      x: `${file * 100}%`,
-                      y: `${row * 100}%`,
-                    }}
-                    exit={{ opacity: 0, scale: 0.34, rotate: 14, y: -7, filter: 'blur(3px)' }}
-                    transition={{
-                      type: 'spring',
-                      stiffness: 420,
-                      damping: 34,
-                      mass: 0.7,
-                    }}
+                    initial={
+                      reduceMotion
+                        ? { x: `${file * 100}%`, y: `${row * 100}%` }
+                        : {
+                            opacity: 0,
+                            scale: 0.62,
+                            x: `${file * 100}%`,
+                            y: `${row * 100}%`,
+                          }
+                    }
+                    animate={
+                      reduceMotion
+                        ? { x: `${file * 100}%`, y: `${row * 100}%` }
+                        : {
+                            opacity: 1,
+                            scale: 1,
+                            x: `${file * 100}%`,
+                            y: `${row * 100}%`,
+                          }
+                    }
+                    exit={
+                      reduceMotion
+                        ? { opacity: 0 }
+                        : {
+                            opacity: 0,
+                            scale: 0.34,
+                            rotate: 14,
+                            y: -7,
+                            filter: 'blur(3px)',
+                          }
+                    }
+                    transition={
+                      reduceMotion
+                        ? { duration: 0 }
+                        : {
+                            type: 'spring',
+                            stiffness: 470,
+                            damping: 34,
+                            mass: 0.62,
+                          }
+                    }
                     style={{ zIndex: 10 + row }}
                   >
-                    <div className="absolute inset-x-[2%] -top-[17%] h-[126%]">
+                    <div
+                      className="absolute inset-x-[2%] -top-[17%] h-[126%] transition-transform duration-150 ease-out motion-reduce:transition-none"
+                      style={{
+                        transform: isSelectedPiece
+                          ? 'translateY(-7%) scale(1.06)'
+                          : undefined,
+                        filter: isLastDestination
+                          ? 'drop-shadow(0 0 9px rgba(247,224,166,0.35))'
+                          : undefined,
+                      }}
+                    >
                       <ChessPiece
                         type={piece.type}
                         color={piece.color}
@@ -367,6 +426,47 @@ export function ChessBoard({
               })}
             </AnimatePresence>
           </div>
+
+          {arrows.length > 0 && (
+            <svg
+              viewBox="0 0 8 8"
+              className="pointer-events-none absolute inset-0 z-40 h-full w-full"
+              preserveAspectRatio="none"
+            >
+              {arrows.map((arrow, index) => {
+                const start = squareCenter(arrow.from);
+                const end = squareCenter(arrow.to);
+                const dx = end.x - start.x;
+                const dy = end.y - start.y;
+                const length = Math.hypot(dx, dy);
+                if (length < 0.01) return null;
+                const ux = dx / length;
+                const uy = dy / length;
+                const tip = { x: start.x + dx - ux * 0.3, y: start.y + dy - uy * 0.3 };
+                const tail = { x: start.x + ux * 0.28, y: start.y + uy * 0.28 };
+                const base = { x: tip.x - ux * 0.34, y: tip.y - uy * 0.34 };
+                const halfWidth = 0.18;
+                const perp = { x: -uy * halfWidth, y: ux * halfWidth };
+                return (
+                  <g key={`${arrow.from}-${arrow.to}-${index}`} opacity="0.92">
+                    <line
+                      x1={tail.x}
+                      y1={tail.y}
+                      x2={base.x}
+                      y2={base.y}
+                      stroke={arrow.color}
+                      strokeWidth="0.13"
+                      strokeLinecap="round"
+                    />
+                    <polygon
+                      points={`${tip.x},${tip.y} ${base.x + perp.x},${base.y + perp.y} ${base.x - perp.x},${base.y - perp.y}`}
+                      fill={arrow.color}
+                    />
+                  </g>
+                );
+              })}
+            </svg>
+          )}
 
           <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_30%_10%,rgba(255,255,255,0.09),transparent_42%)]" />
         </div>

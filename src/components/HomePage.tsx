@@ -1,12 +1,14 @@
 import { motion } from 'framer-motion';
 import {
   ArrowRight,
+  Bot,
   Check,
   ChevronRight,
   Clock,
   Copy,
   Link2,
   Play,
+  Puzzle as PuzzleIcon,
   ShieldCheck,
   Sparkles,
   Swords,
@@ -20,6 +22,10 @@ import { HeroBoard } from './home/HeroBoard';
 interface HomePageProps {
   onCreate: () => void;
   onJoin: () => void;
+  onPractice: () => void;
+  onPuzzles: () => void;
+  onProfile: () => void;
+  onWatch: () => void;
 }
 
 const features = [
@@ -78,7 +84,14 @@ const fadeUp = {
   show: { opacity: 1, y: 0 },
 };
 
-export function HomePage({ onCreate, onJoin }: HomePageProps) {
+export function HomePage({
+  onCreate,
+  onJoin,
+  onPractice,
+  onPuzzles,
+  onProfile,
+  onWatch,
+}: HomePageProps) {
   return (
     <div className="relative overflow-hidden">
       <div className="pointer-events-none absolute inset-0 -z-10 overflow-hidden">
@@ -100,8 +113,50 @@ export function HomePage({ onCreate, onJoin }: HomePageProps) {
             <a href="#modes" className="transition hover:text-ivory-50">
               Game modes
             </a>
+            <button
+              type="button"
+              onClick={onPractice}
+              className="transition hover:text-ivory-50"
+            >
+              Practice
+            </button>
+            <button
+              type="button"
+              onClick={onPuzzles}
+              className="transition hover:text-ivory-50"
+            >
+              Puzzles
+            </button>
+            <button
+              type="button"
+              onClick={onProfile}
+              className="transition hover:text-ivory-50"
+            >
+              Profile
+            </button>
+            <button
+              type="button"
+              onClick={onWatch}
+              className="transition hover:text-ivory-50"
+            >
+              Watch
+            </button>
           </nav>
           <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={onProfile}
+              className="text-[12px] font-semibold text-ivory-200/65 transition hover:text-ivory-50 md:hidden"
+            >
+              Profile
+            </button>
+            <button
+              type="button"
+              onClick={onWatch}
+              className="text-[12px] font-semibold text-ivory-200/65 transition hover:text-ivory-50 md:hidden"
+            >
+              Watch
+            </button>
             <button
               type="button"
               onClick={onJoin}
@@ -385,6 +440,67 @@ export function HomePage({ onCreate, onJoin }: HomePageProps) {
                   </li>
                 ))}
               </ul>
+            </div>
+          </div>
+        </section>
+
+        <section className="container-page pb-20">
+          <div className="mb-8 max-w-2xl">
+            <p className="eyebrow">Play solo</p>
+            <h2 className="mt-2 font-display text-4xl font-semibold text-ivory-50 sm:text-5xl">
+              Sharpen up <span className="text-ivory-200/35">between games.</span>
+            </h2>
+          </div>
+          <div className="grid gap-4 lg:grid-cols-2">
+            <div className="card-strong relative overflow-hidden p-7 sm:p-8">
+              <div className="pointer-events-none absolute right-0 top-0 h-36 w-36 rounded-full bg-emerald-400/[0.05] blur-3xl" />
+              <span className="chip">
+                <Bot className="h-3 w-3 text-emerald-300/80" />
+                Practice
+              </span>
+              <h3 className="mt-4 font-display text-3xl font-semibold text-ivory-50">
+                Play the engine
+              </h3>
+              <p className="mt-3 max-w-md text-[13px] leading-6 text-ivory-200/50">
+                A full game against the built-in engine, no invite required.
+                Pick a side and one of three strength levels — casual, club or
+                master.
+              </p>
+              <div className="mt-6">
+                <Button
+                  onClick={onPractice}
+                  icon={<Swords className="h-4 w-4" />}
+                  trailingIcon={<ArrowRight className="h-4 w-4" />}
+                >
+                  Start practising
+                </Button>
+              </div>
+            </div>
+
+            <div className="card-strong relative overflow-hidden p-7 sm:p-8">
+              <div className="pointer-events-none absolute right-0 top-0 h-36 w-36 rounded-full bg-gold-400/[0.06] blur-3xl" />
+              <span className="chip">
+                <PuzzleIcon className="h-3 w-3 text-gold-300" />
+                Puzzles
+              </span>
+              <h3 className="mt-4 font-display text-3xl font-semibold text-ivory-50">
+                Find the winning move
+              </h3>
+              <p className="mt-3 max-w-md text-[13px] leading-6 text-ivory-200/50">
+                Mate patterns and tactical shots. Solve each position on the
+                board, get instant feedback, and keep your streak on this
+                device.
+              </p>
+              <div className="mt-6">
+                <Button
+                  variant="secondary"
+                  onClick={onPuzzles}
+                  icon={<PuzzleIcon className="h-4 w-4" />}
+                  trailingIcon={<ChevronRight className="h-4 w-4" />}
+                >
+                  Open puzzles
+                </Button>
+              </div>
             </div>
           </div>
         </section>

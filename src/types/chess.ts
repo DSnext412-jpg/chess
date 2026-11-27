@@ -56,12 +56,29 @@ export type ResultType =
   | 'draw'
   | 'resignation'
   | 'agreement'
+  | 'timeout'
   | 'session';
 
 export interface GameResult {
   type: ResultType;
   winner: Color | null;
   reason: string;
+}
+
+export interface TimeControl {
+  /** Starting time for each side, in milliseconds. */
+  initialMs: number;
+  /** Time added after each move, in milliseconds. */
+  incrementMs: number;
+}
+
+export interface ClockState {
+  whiteMs: number;
+  blackMs: number;
+  /** The side whose clock is currently running, or null when paused. */
+  running: Color | null;
+  /** Timestamp (ms) when this state was captured. */
+  updatedAt: number;
 }
 
 export interface GameSnapshot {
@@ -91,6 +108,9 @@ export interface SessionMeta {
   guestName: string;
   hostColor: Color;
   guestColor: Color;
+  timeControl: TimeControl | null;
+  /** Number of connected spectators (host-reported). */
+  spectators?: number;
 }
 
 export const PIECE_VALUES: Record<PieceType, number> = {
