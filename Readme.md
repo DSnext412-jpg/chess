@@ -15,6 +15,9 @@
   <b>A private, real-time chess experience built for playing with friends.</b><br/>
   Create a room. Share an invitation. Make your move.
 </p>
+<p align="center">
+  <b>Status:</b> Features 1‑2 complete | Feature 3 polish complete | Features 4‑6 complete
+</p>
 
 <p align="center">
   <a href="https://chessy-gfe7.onrender.com/"><b>🌐 PLAY LIVE</b></a> •
@@ -77,11 +80,18 @@ The application uses **PeerJS and WebRTC** for peer-to-peer communication, allow
 | 🏳️ Resignation | Resign from an active match |
 | 📜 Move history | Review previous moves |
 | ♜ Captured pieces | Track captured pieces |
+| ⏱️ Chess clocks | Optional timed games with live clocks and timeout detection |
 | 🎨 Board themes | Customize the chessboard appearance |
-| ♟️ Piece themes | Customize chess piece styles |
+| ♟️ Piece themes | Customize chess piece styles, including Classic Staunton, Neo and Neon sets |
 | 🔊 Sound effects | Optional game sounds |
 | 💡 Legal move hints | Visual move assistance |
 | 🔃 Board orientation | Flip the board |
+| 🧠 Practice vs engine | Play the built-in engine at three strength levels |
+| 🧩 Puzzles | Solve mate and tactical puzzles with streaks |
+| 🔍 Game review | Eval graph, accuracy score, key moments, and best-move arrows |
+| 🎞️ Replay & analysis | Step through a finished game with keyboard controls |
+| 📊 Profile & archive | Local statistics and saved games, stored on this device |
+| 👁️ Spectator mode | Watch a live game read-only through a spectator link |
 | 📶 Connection status | View connection state and reconnection feedback |
 | 🔐 No account required | Start playing without registration |
 
@@ -178,6 +188,7 @@ chess/
 │   │   ├── ChessBoard
 │   │   ├── ChessPiece
 │   │   ├── GameView
+│   │   ├── GameReview
 │   │   ├── GameControls
 │   │   ├── GameSettings
 │   │   ├── MoveHistory
@@ -185,21 +196,37 @@ chess/
 │   │   ├── PlayerInfo
 │   │   ├── CreateRoom
 │   │   ├── JoinRoom
-│   │   └── WaitingRoom
+│   │   ├── WaitingRoom
+│   │   ├── PracticePage
+│   │   ├── PuzzlesPage
+│   │   ├── ProfilePage
+│   │   └── GameReplayPage
 │   │
 │   ├── hooks/
 │   │   ├── useSession
 │   │   ├── usePreferences
-│   │   └── useGameSounds
+│   │   ├── useGameSounds
+│   │   ├── useLiveClock
+│   │   ├── useMoveReview
+│   │   ├── useArchive
+│   │   ├── usePracticeGame
+│   │   └── usePuzzle
 │   │
 │   ├── lib/
 │   │   ├── gameEngine
+│   │   ├── engine/
 │   │   ├── themes
+│   │   ├── review
+│   │   ├── archive
+│   │   ├── clock
 │   │   ├── clipboard
 │   │   └── id
 │   │
 │   ├── session/
 │   │   └── SessionManager
+│   │
+│   ├── data/
+│   │   └── puzzles
 │   │
 │   ├── types/
 │   │   ├── chess
@@ -312,15 +339,11 @@ The goal is simple: make a chess session feel like a focused, premium experience
 
 Ideas that could extend the project:
 
-- [ ] Spectator mode
-- [ ] Chess clocks and timed matches
-- [ ] Player statistics and match history
-- [ ] AI opponent
-- [ ] Replay completed games
-- [ ] More board and piece themes
 - [ ] Tournament rooms
-- [ ] Advanced chess analysis
 - [ ] Mobile-first enhancements
+- [ ] Cloud-synced profiles across devices
+- [ ] Opening explorer and deeper analysis
+- [ ] Custom puzzle collections
 
 *These are possible future improvements, not claims about currently implemented functionality.*
 
